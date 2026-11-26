@@ -1,0 +1,13 @@
+[build-system]
+requires = ["setuptools>=61.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "kinetic-uv-optofuse"
+version = "0.1.0"
+description = "Physics-guided dual-branch super-resolution fusing GALEX FUV and SDSS r-band imaging"
+readme = "README.md"
+requires-python = ">=3.10"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

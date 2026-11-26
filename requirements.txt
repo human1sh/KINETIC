@@ -1,0 +1,25 @@
+# KINETIC — UV-OptoFuse: Physics-Informed Multi-Modal Super-Resolution
+# Tested on Ubuntu 26.04 (Python 3.11+)
+
+# Astronomy & WCS
+astropy>=6.0
+reproject>=0.13.1
+
+# Deep learning
+torch>=2.2.0
+torchvision>=0.17.0
+onnxruntime>=1.18.0
+
+# Numerical / scientific
+numpy>=1.26.0
+scipy>=1.13.0
+scikit-image>=0.22.0
+
+# Data management
+pandas>=2.2.0
+
+# Config & utilities
+pyyaml>=6.0
+
+# Visualization (notebooks)
+matplotlib>=3.9.0
