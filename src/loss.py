@@ -10,6 +10,7 @@ class KineticPhysicsLoss(nn.Module):
         self,
         forward_op: DifferentiablePSFForwardOperator,
         lambda_flux: float = 0.25,
+        lambda_poisson: float = 0.25,
         lambda_tv: float = 0.0005,
         lambda_grad_leak: float = 0.002,
         lambda_disk: float = 0.0,
@@ -18,6 +19,7 @@ class KineticPhysicsLoss(nn.Module):
         super().__init__()
         self.forward_op = forward_op
         self.lambda_flux = lambda_flux
+        self.lambda_poisson = lambda_poisson
         self.lambda_tv = lambda_tv
         self.lambda_grad_leak = lambda_grad_leak
         self.lambda_disk = lambda_disk
@@ -90,8 +92,17 @@ class KineticPhysicsLoss(nn.Module):
             + 0.35 * loss_struct
         )
 
-        # 2. Integrated global + outer-disk (4"-16" radial annulus) flux conservation on LR grid
+        # 1b. Scale-normalized Generalized Poisson KL / NLL divergence on LR grid:
+        # Exact Bregman divergence for photon-counting GALEX MCP detectors (sigma^2 ~ y),
+        # naturally weighting faint 1-photon outer-disk pixels by their true shot-noise variance.
         obs_pos = torch.clamp(fuv_lr_obs, min=0.0)
+        y_hat = torch.clamp(fuv_lr_reproj, min=0.0) / norm_denom
+        y_obs = obs_pos / norm_denom
+        eps_p = 1e-5
+        kl_map = (y_hat - y_obs) - y_obs * torch.log((y_hat + eps_p) / (y_obs + eps_p))
+        loss_poisson = torch.clamp(kl_map, min=0.0).mean()
+
+        # 2. Integrated global + outer-disk (4"-16" radial annulus) flux conservation on LR grid
         pred_sum = fuv_lr_reproj.sum(dim=(1, 2, 3))
         obs_sum = obs_pos.sum(dim=(1, 2, 3))
         loss_flux_global = (torch.abs(pred_sum - obs_sum) / (obs_sum + 1e-8)).mean()
@@ -128,6 +139,7 @@ class KineticPhysicsLoss(nn.Module):
 
         total_loss = (
             loss_psf
+            + self.lambda_poisson * loss_poisson
             + self.lambda_flux * loss_flux
             + self.lambda_tv * loss_tv
             + self.lambda_disk * loss_disk
@@ -136,6 +148,7 @@ class KineticPhysicsLoss(nn.Module):
         return {
             "total": total_loss,
             "psf":   loss_psf.detach(),
+            "poisson": loss_poisson.detach(),
             "flux":  loss_flux.detach(),
             "tv":    loss_tv.detach(),
             "disk":  loss_disk.detach(),

@@ -138,16 +138,34 @@ def align_and_preprocess_all(
         # Flux-conserving rescale for the coarse grid too
         fuv_coarse = _flux_conserving_rescale(fuv_coarse, coarse_fp, native_fuv_flux)
 
+        # Optional high-SNR GALEX NUV (5.3" PSF) UV-support guide on the same 0.396"/px HR grid
+        nuv_path = row.get("nuv_path", None)
+        if isinstance(nuv_path, str) and Path(nuv_path).exists():
+            nuv_raw, nuv_wcs = load_2d_fits(nuv_path)
+            nuv_sub, nuv_sky, nuv_std = subtract_border_sky(
+                nuv_raw, border_width=6, sigma=sky_sigma, photon_counting=True
+            )
+            native_nuv_flux = float(np.nansum(nuv_sub))
+            nuv_aligned, nuv_fp = reproj_fn((nuv_sub, nuv_wcs), target_wcs, shape_out=target_shape)
+            nuv_aligned = np.nan_to_num(nuv_aligned, nan=0.0)
+            nuv_aligned = _flux_conserving_rescale(nuv_aligned, nuv_fp, native_nuv_flux)
+        else:
+            nuv_aligned = np.zeros(target_shape, dtype=np.float64)
+            nuv_sky, nuv_std = 0.0, 0.0
+
         npz_path = tensors_dir / f"gal_{int(row['galaxy_idx']):03d}.npz"
         np.savez_compressed(
             npz_path,
             fuv_hr_init=fuv_aligned.astype(np.float32),
             fuv_lr_obs=fuv_coarse.astype(np.float32),
+            nuv_hr_init=nuv_aligned.astype(np.float32),
             sdr_hr=sdr_aligned.astype(np.float32),
             fuv_footprint=fuv_fp.astype(np.float32),
             sdr_footprint=sdr_fp.astype(np.float32),
             fuv_sky=np.float32(fuv_sky),
             fuv_noise_std=np.float32(fuv_std),
+            nuv_sky=np.float32(nuv_sky),
+            nuv_noise_std=np.float32(nuv_std),
             sdr_sky=np.float32(sdr_sky),
             sdr_noise_std=np.float32(sdr_std),
             ra=np.float64(ra),

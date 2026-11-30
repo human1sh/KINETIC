@@ -54,8 +54,9 @@ def _eval_runtime_on_test_set(
         fuv_init = sample["fuv_hr_init"].unsqueeze(0).numpy()
         fuv_lr = sample["fuv_lr_obs"].unsqueeze(0).numpy()
         sdr_norm = sample["sdr_hr_norm"].unsqueeze(0).numpy()
+        nuv_norm = sample["nuv_hr_norm"].unsqueeze(0).numpy()
 
-        pred_hr = predict_fn(fuv_init, sdr_norm)
+        pred_hr = predict_fn(fuv_init, sdr_norm, nuv_norm)
         preds.append(pred_hr)
         with torch.no_grad():
             lr_fwd = forward_op(torch.from_numpy(pred_hr).float())[0, 0].numpy()
@@ -110,20 +111,22 @@ def export_and_benchmark_onnx(
     sz = cfg["dataset"]["cutout_size_px"]
     dummy_fuv = torch.rand(1, 1, sz, sz, dtype=torch.float32) * 1e-3
     dummy_sdr = torch.randn(1, 1, sz, sz, dtype=torch.float32)
+    dummy_nuv = torch.rand(1, 1, sz, sz, dtype=torch.float32)
 
     torch.onnx.export(
         model,
-        (dummy_fuv, dummy_sdr),
+        (dummy_fuv, dummy_sdr, dummy_nuv),
         str(onnx_fp32_path),
         export_params=True,
         opset_version=18,
         dynamo=False,
         do_constant_folding=True,
-        input_names=["fuv_hr_init", "sdr_hr_norm"],
+        input_names=["fuv_hr_init", "sdr_hr_norm", "nuv_hr_norm"],
         output_names=["fuv_hr_pred"],
         dynamic_axes={
             "fuv_hr_init": {0: "batch", 2: "height", 3: "width"},
             "sdr_hr_norm": {0: "batch", 2: "height", 3: "width"},
+            "nuv_hr_norm": {0: "batch", 2: "height", 3: "width"},
             "fuv_hr_pred": {0: "batch", 2: "height", 3: "width"},
         },
     )
@@ -154,21 +157,29 @@ def export_and_benchmark_onnx(
     )
 
     # 1. PyTorch FP32 baseline
-    def pt_predict(fuv_np: np.ndarray, sdr_np: np.ndarray) -> np.ndarray:
+    def pt_predict(fuv_np: np.ndarray, sdr_np: np.ndarray, nuv_np: np.ndarray) -> np.ndarray:
         with torch.no_grad():
-            return model(torch.from_numpy(fuv_np), torch.from_numpy(sdr_np)).numpy()
+            return model(
+                torch.from_numpy(fuv_np), torch.from_numpy(sdr_np), torch.from_numpy(nuv_np)
+            ).numpy()
 
-    pt_bench = _benchmark_callable(lambda: pt_predict(dummy_fuv.numpy(), dummy_sdr.numpy()))
+    pt_bench = _benchmark_callable(
+        lambda: pt_predict(dummy_fuv.numpy(), dummy_sdr.numpy(), dummy_nuv.numpy())
+    )
     pt_eval = _eval_runtime_on_test_set(pt_predict, test_ds, forward_op, cfg)
     pt_size_mb = round(Path(ckpt_path).stat().st_size / (1024.0 * 1024.0), 2)
 
     # 2. ONNX Runtime FP32
     sess_fp32 = ort.InferenceSession(str(onnx_fp32_path), providers=["CPUExecutionProvider"])
 
-    def ort_fp32_predict(fuv_np: np.ndarray, sdr_np: np.ndarray) -> np.ndarray:
-        return sess_fp32.run(None, {"fuv_hr_init": fuv_np, "sdr_hr_norm": sdr_np})[0]
+    def ort_fp32_predict(fuv_np: np.ndarray, sdr_np: np.ndarray, nuv_np: np.ndarray) -> np.ndarray:
+        return sess_fp32.run(
+            None, {"fuv_hr_init": fuv_np, "sdr_hr_norm": sdr_np, "nuv_hr_norm": nuv_np}
+        )[0]
 
-    fp32_bench = _benchmark_callable(lambda: ort_fp32_predict(dummy_fuv.numpy(), dummy_sdr.numpy()))
+    fp32_bench = _benchmark_callable(
+        lambda: ort_fp32_predict(dummy_fuv.numpy(), dummy_sdr.numpy(), dummy_nuv.numpy())
+    )
     fp32_eval = _eval_runtime_on_test_set(ort_fp32_predict, test_ds, forward_op, cfg)
     fp32_max_diff = float(
         max(np.max(np.abs(a - b)) for a, b in zip(pt_eval["preds"], fp32_eval["preds"]))
@@ -212,10 +223,14 @@ def export_and_benchmark_onnx(
         try:
             sess_int8 = ort.InferenceSession(str(onnx_int8_path), providers=["CPUExecutionProvider"])
 
-            def ort_int8_predict(fuv_np: np.ndarray, sdr_np: np.ndarray) -> np.ndarray:
-                return sess_int8.run(None, {"fuv_hr_init": fuv_np, "sdr_hr_norm": sdr_np})[0]
+            def ort_int8_predict(fuv_np: np.ndarray, sdr_np: np.ndarray, nuv_np: np.ndarray) -> np.ndarray:
+                return sess_int8.run(
+                    None, {"fuv_hr_init": fuv_np, "sdr_hr_norm": sdr_np, "nuv_hr_norm": nuv_np}
+                )[0]
 
-            int8_bench = _benchmark_callable(lambda: ort_int8_predict(dummy_fuv.numpy(), dummy_sdr.numpy()))
+            int8_bench = _benchmark_callable(
+                lambda: ort_int8_predict(dummy_fuv.numpy(), dummy_sdr.numpy(), dummy_nuv.numpy())
+            )
             int8_eval = _eval_runtime_on_test_set(ort_int8_predict, test_ds, forward_op, cfg)
             int8_max_diff = float(
                 max(np.max(np.abs(a - b)) for a, b in zip(pt_eval["preds"], int8_eval["preds"]))

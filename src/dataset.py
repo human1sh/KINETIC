@@ -119,37 +119,41 @@ class KineticMultiModalDataset(Dataset):
         fuv_hr = item["fuv_hr_init"]
         fuv_lr = item["fuv_lr_obs"]
         sdr_hr = item["sdr_hr"]
+        nuv_hr = item["nuv_hr_init"] if "nuv_hr_init" in item else np.zeros_like(fuv_hr)
 
         if self.mode == "real":
             y0, x0 = self._sample_patch_coords(*fuv_hr.shape)
             ps = self.patch_size
             fuv_hr_patch = fuv_hr[y0 : y0 + ps, x0 : x0 + ps]
             sdr_hr_patch = sdr_hr[y0 : y0 + ps, x0 : x0 + ps]
-            # FIX (BUG-4): Use explicit start + size form. y0 is guaranteed divisible by 4
-            # (enforced above), so y0//4 : y0//4 + ps//4 is always exactly ps//4 pixels.
-            # The previous (y0+ps)//4 form is equivalent when y0%4==0, but this is clearer
-            # and safe against any future change to the alignment constraint.
+            nuv_hr_patch = nuv_hr[y0 : y0 + ps, x0 : x0 + ps]
             fuv_lr_patch = fuv_lr[y0 // 4 : y0 // 4 + ps // 4, x0 // 4 : x0 // 4 + ps // 4]
 
             if self.augment_d4:
-                fuv_hr_patch, sdr_hr_patch, fuv_lr_patch = apply_d4_augmentation(
-                    [fuv_hr_patch, sdr_hr_patch, fuv_lr_patch], self.rng
+                fuv_hr_patch, sdr_hr_patch, nuv_hr_patch, fuv_lr_patch = apply_d4_augmentation(
+                    [fuv_hr_patch, sdr_hr_patch, nuv_hr_patch, fuv_lr_patch], self.rng
                 )
         else:
             fuv_hr_patch = fuv_hr
             sdr_hr_patch = sdr_hr
+            nuv_hr_patch = nuv_hr
             fuv_lr_patch = fuv_lr
             if self.augment_d4:
-                fuv_hr_patch, sdr_hr_patch, fuv_lr_patch = apply_d4_augmentation(
-                    [fuv_hr_patch, sdr_hr_patch, fuv_lr_patch], self.rng
+                fuv_hr_patch, sdr_hr_patch, nuv_hr_patch, fuv_lr_patch = apply_d4_augmentation(
+                    [fuv_hr_patch, sdr_hr_patch, nuv_hr_patch, fuv_lr_patch], self.rng
                 )
 
         sdr_scale = max(float(np.percentile(np.abs(sdr_hr_patch), 99.0)), 1e-6)
         sdr_norm = np.arcsinh(sdr_hr_patch / sdr_scale)
 
+        nuv_pos = np.maximum(nuv_hr_patch, 0.0)
+        nuv_scale = max(float(np.percentile(nuv_pos, 99.0)), 1e-6)
+        nuv_norm = np.arcsinh(nuv_pos / (0.1 * nuv_scale)) / np.arcsinh(10.0)
+
         return {
             "fuv_hr_init": torch.from_numpy(fuv_hr_patch).unsqueeze(0).float(),
             "fuv_lr_obs": torch.from_numpy(fuv_lr_patch).unsqueeze(0).float(),
+            "nuv_hr_norm": torch.from_numpy(nuv_norm).unsqueeze(0).float(),
             "sdr_hr_raw": torch.from_numpy(sdr_hr_patch).unsqueeze(0).float(),
             "sdr_hr_norm": torch.from_numpy(sdr_norm).unsqueeze(0).float(),
             "fuv_noise_std": torch.tensor(float(item["fuv_noise_std"]), dtype=torch.float32),

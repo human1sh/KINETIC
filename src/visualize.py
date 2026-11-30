@@ -78,14 +78,16 @@ def generate_diagnostic_figures(cfg: Dict, ckpt_path: str) -> List[Path]:
             fuv_init = sample["fuv_hr_init"].unsqueeze(0).to(device)
             fuv_lr = sample["fuv_lr_obs"].unsqueeze(0).to(device)
             sdr_norm = sample["sdr_hr_norm"].unsqueeze(0).to(device)
+            nuv_norm = sample["nuv_hr_norm"].unsqueeze(0).to(device)
             sdr_raw = sample["sdr_hr_raw"].unsqueeze(0).to(device)
 
-            pred_hr = model(fuv_init, sdr_norm)
+            pred_hr, std_hr = model.predict_with_d4_uncertainty(fuv_init, sdr_norm, nuv_norm)
             rl_hr = richardson_lucy_deconvolve(fuv_init, forward_op, n_iter=15)
             lr_fwd = forward_op(pred_hr)
 
             fuv_init_np = fuv_init[0, 0].cpu().numpy()
             pred_hr_np = pred_hr[0, 0].cpu().numpy()
+            std_hr_np = std_hr[0, 0].cpu().numpy()
             rl_hr_np = rl_hr[0, 0].cpu().numpy()
             fuv_lr_np = fuv_lr[0, 0].cpu().numpy()
             lr_fwd_np = lr_fwd[0, 0].cpu().numpy()
@@ -105,6 +107,7 @@ def generate_diagnostic_figures(cfg: Dict, ckpt_path: str) -> List[Path]:
                 "npz_path": splits["test"][i],
                 "fuv_init": fuv_init_np,
                 "pred_hr": pred_hr_np,
+                "std_hr": std_hr_np,
                 "rl_hr": rl_hr_np,
                 "fuv_lr": fuv_lr_np,
                 "lr_fwd": lr_fwd_np,
@@ -210,12 +213,22 @@ def generate_diagnostic_figures(cfg: Dict, ckpt_path: str) -> List[Path]:
         r_c, prof_init = _azimuthal_profile(np.maximum(rec["fuv_init"], 0.0), r_map, bin_edges)
         _, prof_rl = _azimuthal_profile(np.maximum(rec["rl_hr"], 0.0), r_map, bin_edges)
         _, prof_pred = _azimuthal_profile(np.maximum(rec["pred_hr"], 0.0), r_map, bin_edges)
+        _, prof_std = _azimuthal_profile(np.maximum(rec["std_hr"], 0.0), r_map, bin_edges)
         _, prof_sdr = _azimuthal_profile(np.maximum(rec["sdr"], 0.0), r_map, bin_edges)
 
         p_scale = max(float(np.max(prof_pred)), float(np.max(prof_rl)), 1e-12)
+        pred_n = prof_pred / p_scale
+        std_n = prof_std / p_scale
         ax.plot(r_c, prof_init / p_scale, marker="o", markersize=3.2, color="#1f77b4", linewidth=1.7, label="GALEX FUV (4.2\" PSF)")
         ax.plot(r_c, prof_rl / p_scale, linestyle="--", color="#2ca02c", linewidth=1.6, label="Richardson-Lucy (15 iter)")
-        ax.plot(r_c, prof_pred / p_scale, marker="s", markersize=3.2, color="#d62728", linewidth=2.0, label="KINETIC Restored")
+        ax.plot(r_c, pred_n, marker="s", markersize=3.2, color="#d62728", linewidth=2.0, label="KINETIC Tri-Band (±1σ D4)")
+        ax.fill_between(
+            r_c,
+            np.maximum(pred_n - std_n, 1e-4),
+            pred_n + std_n,
+            color="#d62728",
+            alpha=0.22,
+        )
         if np.max(prof_sdr) > 1e-12:
             prof_sdr_n = prof_sdr / float(np.max(prof_sdr)) * float(np.max(prof_pred / p_scale))
             ax.plot(r_c, prof_sdr_n, linestyle=":", color="gray", linewidth=1.4, label="SDSS r-band (scaled)")
@@ -251,9 +264,19 @@ def generate_diagnostic_figures(cfg: Dict, ckpt_path: str) -> List[Path]:
     base_csv = reports_dir / "baseline_comparison.csv"
     if base_csv.exists():
         bdf = pd.read_csv(base_csv)
-        labels = ["Bicubic", "RL (15 iter)", "KINETIC\n(No-Guide)", "KINETIC\n(Guided)"]
+        short_map = {
+            "Bicubic Upsampling": "Bicubic",
+            "Richardson-Lucy (15 iter)": "RL\n(15 iter)",
+            "KINETIC (No-Guide)": "KINETIC\n(No-Guide)",
+            "KINETIC (No-Guide Ablation)": "KINETIC\n(No-Guide)",
+            "KINETIC (SDSS-Only)": "KINETIC\n(SDSS)",
+            "KINETIC (SDSS-Guided)": "KINETIC\n(SDSS)",
+            "KINETIC (SDSS+NUV Tri-Band)": "KINETIC\n(SDSS+NUV)",
+        }
+        labels = [short_map.get(m, m) for m in bdf["method"]]
         x = np.arange(len(bdf))
-        colors = ["#7f7f7f", "#2ca02c", "#ff7f0e", "#d62728"]
+        palette = ["#7f7f7f", "#2ca02c", "#ff7f0e", "#9467bd", "#d62728"]
+        colors = palette[: len(bdf)]
 
         fig3, axes3 = plt.subplots(2, 2, figsize=(12.5, 8.5), constrained_layout=True)
 

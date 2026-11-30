@@ -40,6 +40,7 @@ training:
   learning_rate: 3.0e-4
   weight_decay: 1.0e-4
   lambda_flux: 1.0                   # Explicit global + outskirt (4"-16") flux conservation (< 2% target)
+  lambda_poisson: 0.25               # Generalized Poisson KL/NLL divergence for photon-counting GALEX FUV
   lambda_tv: 0.0005                  # Gentle edge-aware TV to suppress sky ringing without blunting cores
   lambda_grad_leak: 0.002            # Light optical-to-UV leakage penalty
   outskirt_weight: 2.0               # Extra weight on faint outer-disk / tidal tail pixels

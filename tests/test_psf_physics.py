@@ -35,11 +35,15 @@ def test_kinetic_net_conserves_flux_and_nonnegativity() -> None:
     model.eval()
     fuv = torch.rand(2, 1, 64, 64) * 1e-3
     sdr = torch.randn(2, 1, 64, 64)
+    nuv = torch.rand(2, 1, 64, 64)
     with torch.no_grad():
-        pred = model(fuv, sdr)
+        pred = model(fuv, sdr, nuv)
+        mean_d4, std_d4 = model.predict_with_d4_uncertainty(fuv, sdr, nuv)
     assert pred.shape == fuv.shape
-    assert float(pred.min()) >= 0.0
+    assert mean_d4.shape == fuv.shape and std_d4.shape == fuv.shape
+    assert float(pred.min()) >= 0.0 and float(std_d4.min()) >= 0.0
     assert torch.allclose(pred.sum(dim=(1, 2, 3)), fuv.sum(dim=(1, 2, 3)), rtol=1e-4)
+    assert torch.allclose(mean_d4.sum(dim=(1, 2, 3)), fuv.sum(dim=(1, 2, 3)), rtol=1e-4)
 
 
 def test_poisson_sky_subtraction_preserves_zero_photon_pixels() -> None:

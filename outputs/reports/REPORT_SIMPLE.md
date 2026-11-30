@@ -1,8 +1,8 @@
 # KINETIC: Sharpening Space-Telescope UV Galaxies Without Breaking the Physics (Plain-Language Report)
 
 **Prepared with:** KINETIC (*Kernel-Informed Cross-Band Image Enhancement & Radiometric Transfer*)  
-**Telescope Pair:** NASA **GALEX Far-UV** (`4.2″` blur, `1.5″/px`) + **SDSS r-band Optical** (`1.3″` sharpness, `0.396″/px`)  
-**Dataset:** `193` archival post-merger & control galaxies (`145` train / `24` validation / `24` unseen test, stratified by stellar mass; `0` zero-exposure frames)
+**Telescope Trio:** NASA **GALEX Far-UV** (`4.2″` blur) + **GALEX Near-UV** (`5.3″`, high-SNR UV support) + **SDSS r-band Optical** (`1.3″` sharpness, `0.396″/px`)  
+**Dataset:** `193` diverse archival galaxies — post-mergers, spirals, dwarfs, and quenched control galaxies (`145` train / `24` validation / `24` unseen test, stratified by stellar mass; `0` zero-exposure frames)
 
 ---
 
@@ -10,9 +10,12 @@
 
 > *"In astronomical imaging — and satellite Earth Observation — a model that sharpens an image but alters the total light (flux) has broken the measurement."*
 
-Space-based ultraviolet telescopes like **GALEX** reveal young, massive star formation in galaxy cores and faint outer tidal arms, but their images (`4.2″` blur, `1.5″/px`) span only `~27×27` pixels across a `40″` galaxy — capping concentric radial aperture photometry to **at most ~9–10 coarse radial bins** blended by PSF wings. Meanwhile, ground-based **SDSS r-band** (`1.3″` sharpness, `0.396″/px`) resolves the same galaxy's structure cleanly across `100×100` pixels. Standard AI super-resolution models can make UV images look sharper, yet they often **erase faint outer-disk star formation** or **hallucinate optical-only stars** into ultraviolet maps, breaking radial SFR measurements.
+Space-based ultraviolet telescopes like **GALEX** reveal young, massive star formation in galaxy cores and faint outer tidal arms, but their FUV images (`4.2″` blur, `1.5″/px`) span only `~27×27` pixels across a `40″` galaxy — capping concentric radial aperture photometry to **at most ~9–10 coarse radial bins** blended by PSF wings. Meanwhile, ground-based **SDSS r-band** (`1.3″` sharpness, `0.396″/px`) resolves `100×100` pixels cleanly, yet traces *older* stellar populations rather than young UV star formation.
 
-**KINETIC** solves this by combining **classical optical physics** (12-step unrolled Richardson–Lucy deconvolution using the exact `4.2″` telescope Point-Spread Function) with a **lightweight optical-guided neural network** and a **built-in flux-conservation layer** that mathematically preserves total light.
+**KINETIC** solves this via **Tri-Band (`FUV + NUV + SDSS`) Physics-Unrolled Deconvolution**:
+1. **12-step unrolled Richardson–Lucy** using the exact `4.2″` Moffat PSF deconvolves FUV directly from the physics;
+2. **High-SNR GALEX NUV** tells the optical-guided U-Net *which* sharp SDSS structures are genuinely UV-active (protecting true FUV morphology from being overwritten by old red bulges);
+3. A **built-in flux-conservation layer**, **Poisson KL forward loss**, and **$D_4$ rotational-symmetry uncertainty bands** preserve total light while giving honest `±1σ` error bars on every radial bin.
 
 ![KINETIC 4-Panel Restoration Across 6 Representative Held-Out Test Galaxies](../figures/02_test_galaxies_restoration_panel.png)
 
@@ -20,42 +23,30 @@ Space-based ultraviolet telescopes like **GALEX** reveal young, massive star for
 
 ## 2. Headline Results on `24` Completely Unseen Test Galaxies
 
-- **Strict Global Light Conservation (`0.39%` mean error):** Every single one of the `24/24` held-out test galaxies stays strictly inside the **`< 2.0%`** scientific flux-conservation target (range: **`0.004%–1.37%`**, **5.1× better** than the guardrail).
-- **Outer-Disk Star Formation Preserved (`3.77%` mean / `2.69%` median error):** Cuts outer-disk (`4″–16″`) flux error **6.1× vs. standard Bicubic upsampling** (`22.88% → 3.77%`) and **1.7× vs. classical Richardson–Lucy deconvolution** (`6.33% → 3.77%`).
-- **Genuine, Visible Sharpness & Structure Recovery (`+28.6%` mean $R_e$ sharpening, `2.58×` core peak boost):** All `24/24` unseen test galaxies sharpen cleanly (`+3.0%` to `+59.9%`) while achieving the **highest real forward-PSF PSNR (`25.65 dB`)** and the **lowest Wald-protocol structural $R_e$ error (`3.82%` vs. `5.57%` RL and `59.86%` Bicubic)**.
-- **High-Fidelity Ground-Truth Reconstruction (`35.45 dB` PSNR, `0.9315` SSIM):** On a synthetic Wald-protocol ground-truth benchmark across all `24` unseen galaxies, KINETIC beats Bicubic by **`+5.17 dB`** (`30.28 → 35.45 dB`) with `1.75×` lower flux error than Richardson–Lucy (`0.28%` vs `0.48%`).
+- **Strict Global Light Conservation (`0.37%` mean error):** Every single one of the `24/24` held-out test galaxies stays strictly inside the **`< 2.0%`** scientific target (range: **`0.008%–1.15%`**, **5.5× better** than the guardrail).
+- **Outer-Disk Star Formation Preserved (`4.87%` mean error):** Cuts outer-disk (`4″–16″`) flux error **4.7× vs. Bicubic** (`22.88% → 4.87%`) and **1.3× vs. classical Richardson–Lucy** (`6.33% → 4.87%`).
+- **Why Adding GALEX NUV Mattered (5-Way Ablation):** Adding high-SNR NUV on top of SDSS r-band **cut Wald-protocol structural $R_e$ error nearly in half (`8.28% → 4.96%`, best overall)** and pushed ground-truth reconstruction to **`36.17 dB` PSNR** (**best overall**, `+5.89 dB` over Bicubic, `+0.61 dB` over Richardson–Lucy), with **`+29.1%`** mean real $R_e$ sharpening (`24/24` positive, `3.02×` core peak boost).
 
-![Honest Classical Baselines vs KINETIC](../figures/04_baseline_and_wald_comparison.png)
+![Honest Classical Baselines vs KINETIC Tri-Band](../figures/04_baseline_and_wald_comparison.png)
 
 ---
 
 ## 3. Detective Story: Fixing the Short-Exposure Poisson Sky Bug
 
-In earlier experiments, short-exposure GALEX frames suffered catastrophic **`50.5%` flux errors** and **`8.39 dB`** reconstruction PSNR. Inspecting the raw telescope FITS headers revealed a subtle **photon-counting detector physics bug**:
-
-- Unlike standard optical cameras, GALEX FUV counts individual ultraviolet photons. In short exposures (`90–351 seconds`), **`85%–96%` of empty sky pixels legitimately record zero photons** (`0.000 cps`), while the remaining pixels record a single photon (`~0.003–0.010 cps`).
-- The earlier sky-subtraction step discarded all zero pixels before taking the median — accidentally subtracting **one full photon per pixel (`10×–36×` too much)** across the entire image.
-- Switching to the **sigma-clipped mean over all finite border pixels** (preserving zero-count sky pixels) eliminated `100%` of negative-flux frames across all **`193/193`** galaxies.
+In earlier experiments, short-exposure GALEX frames suffered **`50.5%` flux errors** and **`8.39 dB`** PSNR because `85%–96%` of empty sky pixels legitimately record `0` photons in `90–351 s` exposures; filtering out zeros before median sky estimation subtracted **1 full photon/pixel (`10×–36×` too much)**. Switching to the **sigma-clipped mean over all finite border pixels** eliminated `100%` of negative-flux frames across all **`193/193`** galaxies.
 
 ![Short-Exposure Poisson Sky-Subtraction Root-Cause Audit](../figures/01_poisson_sky_failure_audit.png)
 
 ---
 
-## 4. Radial Profiles & Laptop-Ready Edge Deployment
+## 4. Radial Profiles with `±1σ` Uncertainty & Edge Deployment
 
-Azimuthally averaged surface-brightness profiles confirm that KINETIC sharpens central starburst cores while faithfully tracking faint outer disks out to `16″`:
+Azimuthally averaged surface-brightness profiles (with shaded `±1σ` $D_4$ equivariance confidence bands, mean `5.27%`) confirm that KINETIC sharpens central cores while **preserving true FUV outer disks** even where SDSS r-band drops off sharply:
 
-![Azimuthally Averaged Radial Surface-Brightness Profiles](../figures/03_radial_surface_brightness_profiles.png)
+![Azimuthally Averaged Radial Surface-Brightness Profiles with ±1σ Uncertainty](../figures/03_radial_surface_brightness_profiles.png)
 
-- **No GPU required:** Exported to **ONNX Runtime FP32 (`5.00 MB`)**, KINETIC processes a full `100×100` galaxy in **`61.0 ms` (`16.4 galaxies/sec`)** on a standard CPU with **`0.0000%` radiometric flux drift** vs. PyTorch.
-- **Storage-constrained edge payload (`INT8`):** Dynamic INT8 quantization shrinks the model **3.27×** (`5.00 MB → 1.53 MB`) while passing the strict radiometric guardrail (`0.0002%` flux drift, `+0.01 dB` PSNR drift) at `116.7 ms/galaxy` (`8.6 FPS`).
+- **3-Input Tri-Band ONNX Runtime on CPU (`100×100`):**
+  - **ONNX INT8 (`1.53 MB`, `3.27×` smaller):** **`141.8 ms` (`7.1 FPS`)**, passing the strict radiometric guardrail with **`0.0001%` flux drift** and `+0.02 dB` PSNR drift.
+  - **ONNX FP32 (`5.00 MB`):** `159.1 ms` (`6.3 FPS`) with **`0.0000%` flux drift** vs. PyTorch (`96.6 ms`, `10.3 FPS`).
 
 ![ONNX Runtime CPU Latency and Radiometric Guardrail Benchmark](../figures/05_onnx_latency_benchmark.png)
-
----
-
-## 5. Direct Earth-Observation Transfer & Honest Limits
-
-The exact same physics-unrolled architecture transfers directly to **satellite Earth Observation** — fusing sharp `10 m` Sentinel-2 or Cartosat imagery with coarser thermal/hyperspectral bands (MODIS, Landsat TIRS, hyperspectral microsatellites) without distorting surface reflectance.
-
-*Honest limits:* Two galaxies in the 193-galaxy catalog (`gal_189`, `gal_111`) are UV-faint/quenched (`peak_SNR ~ 2.1`), and median GALEX exposure time is `214 s`, where Poisson shot noise in sparse outer annuli limits outer-disk precision (`3.77%` mean across `24` test galaxies). Incorporating an explicit Poisson negative-log-likelihood forward loss and spatially varying PSFs are the natural next engineering steps.

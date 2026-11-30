@@ -1,3 +1,4 @@
+from typing import Optional, Tuple
 import torch
 import torch.nn as nn
 import torch.nn.functional as F
@@ -78,7 +79,9 @@ class KineticNet(nn.Module):
         self.register_buffer("psf_kernel", psf_k)
         self.register_buffer("psf_kernel_flip", torch.flip(psf_k, dims=[2, 3]))
 
-        self.guide_enc1 = ConvBlock(3, base_ch)
+        # 4-channel cross-sensor guide stack: [sdr_norm, dx(sdr), dy(sdr), nuv_norm]
+        # High-SNR GALEX NUV tells the modulator which SDSS structures are UV-active vs red-and-dead.
+        self.guide_enc1 = ConvBlock(4, base_ch)
         self.guide_enc2 = ConvBlock(base_ch, base_ch * 2)
         self.guide_enc3 = ConvBlock(base_ch * 2, base_ch * 4)
 
@@ -107,11 +110,15 @@ class KineticNet(nn.Module):
         self.register_buffer("sobel_x", kx)
         self.register_buffer("sobel_y", ky)
 
-    def _extract_guide_stack(self, sdr_norm: torch.Tensor) -> torch.Tensor:
+    def _extract_guide_stack(
+        self, sdr_norm: torch.Tensor, nuv_norm: Optional[torch.Tensor] = None
+    ) -> torch.Tensor:
         padded = F.pad(sdr_norm, (1, 1, 1, 1), mode="reflect")
         gx = F.conv2d(padded, self.sobel_x)
         gy = F.conv2d(padded, self.sobel_y)
-        return torch.cat([sdr_norm, gx, gy], dim=1)
+        if nuv_norm is None:
+            nuv_norm = torch.zeros_like(sdr_norm)
+        return torch.cat([sdr_norm, gx, gy, nuv_norm], dim=1)
 
     def _unrolled_rl_deconv(self, uv_pos: torch.Tensor) -> torch.Tensor:
         """Fixed-kernel physics-unrolled Richardson–Lucy warm start on the HR grid."""
@@ -126,7 +133,12 @@ class KineticNet(nn.Module):
             est = est * corr
         return torch.clamp(est, min=0.0)
 
-    def forward(self, fuv_hr_init: torch.Tensor, sdr_hr_norm: torch.Tensor) -> torch.Tensor:
+    def forward(
+        self,
+        fuv_hr_init: torch.Tensor,
+        sdr_hr_norm: torch.Tensor,
+        nuv_hr_norm: Optional[torch.Tensor] = None,
+    ) -> torch.Tensor:
         # Stage 1: Exact physics-unrolled Richardson–Lucy deconvolution warm start
         # (detached during training since PSF kernel is fixed physics — zero extra backprop cost)
         uv_pos = torch.clamp(fuv_hr_init, min=0.0)
@@ -135,7 +147,7 @@ class KineticNet(nn.Module):
 
         # Stage 2: Invertible arcsinh (Luptitude) cross-sensor U-Net refinement
         # Resolves faint outer-disk star formation alongside deconvolved bright cores,
-        # suppresses RL Poisson speckle, and injects 1.3" optical morphology via SPADE.
+        # suppresses RL Poisson speckle, and injects 1.3" optical + NUV UV-support cues via SPADE.
         scale = torch.clamp(uv_rl.amax(dim=(2, 3), keepdim=True), min=1e-6)
         softening = 0.05 * scale
 
@@ -143,7 +155,7 @@ class KineticNet(nn.Module):
         x_ratio = uv_rl / softening
         u_in = torch.log(x_ratio + torch.sqrt(x_ratio * x_ratio + 1.0))
         uv_enc_in = u_in / 3.6888795
-        guide_in = self._extract_guide_stack(sdr_hr_norm)
+        guide_in = self._extract_guide_stack(sdr_hr_norm, nuv_hr_norm)
 
         g1 = self.guide_enc1(guide_in)
         u1 = self.mod1(self.uv_enc1(uv_enc_in), g1)
@@ -177,3 +189,38 @@ class KineticNet(nn.Module):
             pred_physical = pred_physical * (target_flux / torch.clamp(pred_flux, min=1e-8))
 
         return pred_physical
+
+    @torch.no_grad()
+    def predict_with_d4_uncertainty(
+        self,
+        fuv_hr_init: torch.Tensor,
+        sdr_hr_norm: torch.Tensor,
+        nuv_hr_norm: Optional[torch.Tensor] = None,
+    ) -> Tuple[torch.Tensor, torch.Tensor]:
+        """Exact D4 dihedral test-time equivariance ensemble for pixel-wise uncertainty.
+
+        Evaluates all 8 flux-preserving symmetries (4 rotations x 2 flips), inverts each
+        prediction back to the original frame, and returns:
+          - mean_pred: [B, 1, H, W] equivariant flux-conserving posterior mean
+          - std_pred:  [B, 1, H, W] pixel-wise epistemic/symmetry uncertainty (1-sigma)
+        """
+        preds = []
+        for flip in (False, True):
+            for k in range(4):
+                f_in = torch.rot90(fuv_hr_init, k=k, dims=(2, 3))
+                s_in = torch.rot90(sdr_hr_norm, k=k, dims=(2, 3))
+                n_in = torch.rot90(nuv_hr_norm, k=k, dims=(2, 3)) if nuv_hr_norm is not None else None
+                if flip:
+                    f_in = torch.flip(f_in, dims=(3,))
+                    s_in = torch.flip(s_in, dims=(3,))
+                    n_in = torch.flip(n_in, dims=(3,)) if n_in is not None else None
+
+                out = self.forward(f_in, s_in, n_in)
+
+                if flip:
+                    out = torch.flip(out, dims=(3,))
+                out = torch.rot90(out, k=(4 - k) % 4, dims=(2, 3))
+                preds.append(out)
+
+        stack = torch.stack(preds, dim=0)  # [8, B, 1, H, W]
+        return stack.mean(dim=0), stack.std(dim=0)

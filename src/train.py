@@ -70,6 +70,7 @@ def train_and_evaluate(cfg: Dict, resume_ckpt: Optional[str] = None) -> Path:
     criterion = KineticPhysicsLoss(
         forward_op=forward_op,
         lambda_flux=cfg["training"]["lambda_flux"],
+        lambda_poisson=cfg["training"].get("lambda_poisson", 0.25),
         lambda_tv=cfg["training"]["lambda_tv"],
         lambda_grad_leak=cfg["training"]["lambda_grad_leak"],
         outskirt_weight=cfg["training"]["outskirt_weight"],
@@ -97,9 +98,10 @@ def train_and_evaluate(cfg: Dict, resume_ckpt: Optional[str] = None) -> Path:
             fuv_init = batch["fuv_hr_init"].to(device)
             fuv_lr = batch["fuv_lr_obs"].to(device)
             sdr_norm = batch["sdr_hr_norm"].to(device)
+            nuv_norm = batch["nuv_hr_norm"].to(device)
 
             optimizer.zero_grad()
-            pred_hr = model(fuv_init, sdr_norm)
+            pred_hr = model(fuv_init, sdr_norm, nuv_norm)
             losses = criterion(pred_hr, fuv_lr, sdr_norm, fuv_hr_init=fuv_init)
             losses["total"].backward()
             torch.nn.utils.clip_grad_norm_(model.parameters(), max_norm=2.0)
@@ -121,8 +123,9 @@ def train_and_evaluate(cfg: Dict, resume_ckpt: Optional[str] = None) -> Path:
                 fuv_init = sample["fuv_hr_init"].unsqueeze(0).to(device)
                 fuv_lr = sample["fuv_lr_obs"].unsqueeze(0).to(device)
                 sdr_norm = sample["sdr_hr_norm"].unsqueeze(0).to(device)
+                nuv_norm = sample["nuv_hr_norm"].unsqueeze(0).to(device)
 
-                pred_hr = model(fuv_init, sdr_norm)
+                pred_hr = model(fuv_init, sdr_norm, nuv_norm)
                 v_losses = criterion(pred_hr, fuv_lr, sdr_norm)
                 val_loss += float(v_losses["total"].item())
 
@@ -221,8 +224,9 @@ def evaluate_test_suite(cfg: Dict, ckpt_path: Path) -> None:
     method_names = [
         "Bicubic Upsampling",
         "Richardson-Lucy (15 iter)",
-        "KINETIC (No-Guide Ablation)",
-        "KINETIC (SDSS-Guided)",
+        "KINETIC (No-Guide)",
+        "KINETIC (SDSS-Only)",
+        "KINETIC (SDSS+NUV Tri-Band)",
     ]
     real_accum = {name: [] for name in method_names}
     wald_accum = {name: [] for name in method_names}
@@ -233,10 +237,12 @@ def evaluate_test_suite(cfg: Dict, ckpt_path: Path) -> None:
             fuv_init = sample["fuv_hr_init"].unsqueeze(0).to(device)
             fuv_lr = sample["fuv_lr_obs"].unsqueeze(0).to(device)
             sdr_norm = sample["sdr_hr_norm"].unsqueeze(0).to(device)
+            nuv_norm = sample["nuv_hr_norm"].unsqueeze(0).to(device)
             sdr_raw = sample["sdr_hr_raw"].unsqueeze(0).to(device)
             zero_guide = torch.zeros_like(sdr_norm)
 
-            # ---- Track A: Real Held-Out GALEX FUV + SDSS r-band ----
+            # ---- Track A: Real Held-Out GALEX FUV + NUV + SDSS r-band ----
+            pred_tri, std_d4 = model.predict_with_d4_uncertainty(fuv_init, sdr_norm, nuv_norm)
             real_preds = {
                 "Bicubic Upsampling": bicubic_upsample_flux_conserving(
                     fuv_lr, scale_factor=forward_op.downsample_factor
@@ -244,8 +250,9 @@ def evaluate_test_suite(cfg: Dict, ckpt_path: Path) -> None:
                 "Richardson-Lucy (15 iter)": richardson_lucy_deconvolve(
                     fuv_init, forward_op, n_iter=15
                 ),
-                "KINETIC (No-Guide Ablation)": model(fuv_init, zero_guide),
-                "KINETIC (SDSS-Guided)": model(fuv_init, sdr_norm),
+                "KINETIC (No-Guide)": model(fuv_init, zero_guide, zero_guide),
+                "KINETIC (SDSS-Only)": model(fuv_init, sdr_norm, zero_guide),
+                "KINETIC (SDSS+NUV Tri-Band)": pred_tri,
             }
 
             for name, pred_hr in real_preds.items():
@@ -271,19 +278,23 @@ def evaluate_test_suite(cfg: Dict, ckpt_path: Path) -> None:
                 "Richardson-Lucy (15 iter)": richardson_lucy_deconvolve(
                     sdr_hr_init, forward_op, n_iter=15
                 ),
-                "KINETIC (No-Guide Ablation)": model(sdr_hr_init, zero_guide),
-                "KINETIC (SDSS-Guided)": model(sdr_hr_init, sdr_norm),
+                "KINETIC (No-Guide)": model(sdr_hr_init, zero_guide, zero_guide),
+                "KINETIC (SDSS-Only)": model(sdr_hr_init, sdr_norm, zero_guide),
+                "KINETIC (SDSS+NUV Tri-Band)": model(sdr_hr_init, sdr_norm, nuv_norm),
             }
 
             for name, rec_hr in wald_preds.items():
                 wm = _wald_metrics(gt_np, rec_hr[0, 0].cpu().numpy(), px_scale, core_r, out_r)
                 wald_accum[name].append(wm)
 
-            # Per-galaxy KINETIC summary row
-            m_k = dict(real_accum["KINETIC (SDSS-Guided)"][-1])
+            # Per-galaxy KINETIC Tri-Band summary row (+ D4 epistemic uncertainty)
+            m_k = dict(real_accum["KINETIC (SDSS+NUV Tri-Band)"][-1])
             m_k["test_galaxy_idx"] = i
-            m_k["synth_psnr_db"] = wald_accum["KINETIC (SDSS-Guided)"][-1]["wald_psnr_db"]
-            m_k["synth_ssim"] = wald_accum["KINETIC (SDSS-Guided)"][-1]["wald_ssim"]
+            m_k["d4_rel_unc_pct"] = round(
+                float(std_d4.sum() / torch.clamp(pred_tri.sum(), min=1e-8) * 100.0), 3
+            )
+            m_k["synth_psnr_db"] = wald_accum["KINETIC (SDSS+NUV Tri-Band)"][-1]["wald_psnr_db"]
+            m_k["synth_ssim"] = wald_accum["KINETIC (SDSS+NUV Tri-Band)"][-1]["wald_ssim"]
             rows.append(m_k)
 
     res_df = pd.DataFrame(rows)
