@@ -14,7 +14,7 @@ Space-based ultraviolet telescopes like **GALEX** reveal young, massive star for
 
 **KINETIC** solves this by combining **classical optical physics** (12-step unrolled Richardson–Lucy deconvolution using the exact `4.2″` telescope Point-Spread Function) with a **lightweight optical-guided neural network** and a **built-in flux-conservation layer** that mathematically preserves total light.
 
-![KINETIC 4-Panel Restoration Across 6 Representative Held-Out Test Galaxies](../figures/test_galaxies_restoration_panel.png)
+![KINETIC 4-Panel Restoration Across 6 Representative Held-Out Test Galaxies](../figures/02_test_galaxies_restoration_panel.png)
 
 ---
 
@@ -25,7 +25,7 @@ Space-based ultraviolet telescopes like **GALEX** reveal young, massive star for
 - **Genuine, Visible Sharpness & Structure Recovery (`+28.6%` mean $R_e$ sharpening, `2.58×` core peak boost):** All `24/24` unseen test galaxies sharpen cleanly (`+3.0%` to `+59.9%`) while achieving the **highest real forward-PSF PSNR (`25.65 dB`)** and the **lowest Wald-protocol structural $R_e$ error (`3.82%` vs. `5.57%` RL and `59.86%` Bicubic)**.
 - **High-Fidelity Ground-Truth Reconstruction (`35.45 dB` PSNR, `0.9315` SSIM):** On a synthetic Wald-protocol ground-truth benchmark across all `24` unseen galaxies, KINETIC beats Bicubic by **`+5.17 dB`** (`30.28 → 35.45 dB`) with `1.75×` lower flux error than Richardson–Lucy (`0.28%` vs `0.48%`).
 
-![Honest Classical Baselines vs KINETIC](../figures/baseline_and_wald_comparison.png)
+![Honest Classical Baselines vs KINETIC](../figures/04_baseline_and_wald_comparison.png)
 
 ---
 
@@ -37,7 +37,7 @@ In earlier experiments, short-exposure GALEX frames suffered catastrophic **`50.
 - The earlier sky-subtraction step discarded all zero pixels before taking the median — accidentally subtracting **one full photon per pixel (`10×–36×` too much)** across the entire image.
 - Switching to the **sigma-clipped mean over all finite border pixels** (preserving zero-count sky pixels) eliminated `100%` of negative-flux frames across all **`193/193`** galaxies.
 
-![Short-Exposure Poisson Sky-Subtraction Root-Cause Audit](../figures/galaxy2_poisson_failure_audit.png)
+![Short-Exposure Poisson Sky-Subtraction Root-Cause Audit](../figures/01_poisson_sky_failure_audit.png)
 
 ---
 
@@ -45,12 +45,12 @@ In earlier experiments, short-exposure GALEX frames suffered catastrophic **`50.
 
 Azimuthally averaged surface-brightness profiles confirm that KINETIC sharpens central starburst cores while faithfully tracking faint outer disks out to `16″`:
 
-![Azimuthally Averaged Radial Surface-Brightness Profiles](../figures/radial_surface_brightness_profiles.png)
+![Azimuthally Averaged Radial Surface-Brightness Profiles](../figures/03_radial_surface_brightness_profiles.png)
 
 - **No GPU required:** Exported to **ONNX Runtime FP32 (`5.00 MB`)**, KINETIC processes a full `100×100` galaxy in **`61.0 ms` (`16.4 galaxies/sec`)** on a standard CPU with **`0.0000%` radiometric flux drift** vs. PyTorch.
 - **Storage-constrained edge payload (`INT8`):** Dynamic INT8 quantization shrinks the model **3.27×** (`5.00 MB → 1.53 MB`) while passing the strict radiometric guardrail (`0.0002%` flux drift, `+0.01 dB` PSNR drift) at `116.7 ms/galaxy` (`8.6 FPS`).
 
-![ONNX Runtime CPU Latency and Radiometric Guardrail Benchmark](../figures/onnx_latency_benchmark.png)
+![ONNX Runtime CPU Latency and Radiometric Guardrail Benchmark](../figures/05_onnx_latency_benchmark.png)
 
 ---
 

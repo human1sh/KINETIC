@@ -186,7 +186,7 @@ def generate_diagnostic_figures(cfg: Dict, ckpt_path: str) -> List[Path]:
             if row_idx == n_show - 1:
                 axes[row_idx, col_idx].set_xlabel("ΔRA [arcsec]", fontsize=9.5)
 
-    panel_path = fig_dir / "test_galaxies_restoration_panel.png"
+    panel_path = fig_dir / "02_test_galaxies_restoration_panel.png"
     fig.savefig(panel_path, dpi=300)
     plt.close(fig)
     saved_paths.append(panel_path)
@@ -240,7 +240,7 @@ def generate_diagnostic_figures(cfg: Dict, ckpt_path: str) -> List[Path]:
     for j in range(n_show, len(axes2)):
         axes2[j].axis("off")
 
-    prof_path = fig_dir / "radial_surface_brightness_profiles.png"
+    prof_path = fig_dir / "03_radial_surface_brightness_profiles.png"
     fig2.savefig(prof_path, dpi=300)
     plt.close(fig2)
     saved_paths.append(prof_path)
@@ -311,7 +311,7 @@ def generate_diagnostic_figures(cfg: Dict, ckpt_path: str) -> List[Path]:
         axes3[1, 1].set_ylim(min(-5.0, float(bdf["real_re_sharpening_pct"].min()) - 4.0),
                              max(bdf["real_re_sharpening_pct"]) * 1.28)
 
-        base_fig_path = fig_dir / "baseline_and_wald_comparison.png"
+        base_fig_path = fig_dir / "04_baseline_and_wald_comparison.png"
         fig3.savefig(base_fig_path, dpi=300)
         plt.close(fig3)
         saved_paths.append(base_fig_path)
@@ -390,7 +390,7 @@ def generate_diagnostic_figures(cfg: Dict, ckpt_path: str) -> List[Path]:
             axes4[2].set_xlabel("HR x [px]")
             axes4[2].set_ylabel("HR y [px]")
 
-            fail_path = fig_dir / "galaxy2_poisson_failure_audit.png"
+            fail_path = fig_dir / "01_poisson_sky_failure_audit.png"
             fig4.savefig(fail_path, dpi=300)
             plt.close(fig4)
             saved_paths.append(fail_path)
@@ -439,7 +439,7 @@ def generate_diagnostic_figures(cfg: Dict, ckpt_path: str) -> List[Path]:
                               ha="center", va="bottom", fontsize=7.8)
             axes5[1].set_ylim(0, max(sizes) * 1.35)
 
-            onnx_fig = fig_dir / "onnx_latency_benchmark.png"
+            onnx_fig = fig_dir / "05_onnx_latency_benchmark.png"
             fig5.savefig(onnx_fig, dpi=300)
             plt.close(fig5)
             saved_paths.append(onnx_fig)

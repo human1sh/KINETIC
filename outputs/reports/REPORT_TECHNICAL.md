@@ -28,7 +28,7 @@
   - Switching to the **sigma-clipped mean across all finite border pixels** (`photon_counting=True`) reduced negative-flux frames to **`0/193`**.
 - **Leak-Free Partitioning:** Galaxy-level stratification across `log_mass`: **`145` train / `24` val / `24` test** (`0` overlap). Verified by `tests/test_psf_physics.py` (`5/5` `pytest` passing).
 
-![Short-Exposure Poisson Sky-Subtraction Audit](../figures/galaxy2_poisson_failure_audit.png)
+![Short-Exposure Poisson Sky-Subtraction Audit](../figures/01_poisson_sky_failure_audit.png)
 
 ---
 
@@ -59,11 +59,11 @@ Evaluated identically across **(A) Real Held-Out GALEX FUV + SDSS r-band** and *
 - **vs. Richardson–Lucy (`15 iter`):** **`1.7×` lower Outskirt FE** (`6.33% → 3.77%`), **`1.75×` lower Wald Flux Error** (`0.484% → 0.277%`), **`1.46×` lower Wald $R_e$ structural error** (`5.57% → 3.82%`), higher Real Forward LR PSNR (`25.65 vs 25.63 dB`), and stronger real $R_e$ sharpening (`+28.56% vs +22.52%`).
 - **Optical Guidance Ablation (`No-Guide` vs `SDSS-Guided`):** Adding `1.3″` SDSS Sobel/SPADE modulation improves **Global FE** (`0.399% → 0.392%`), **Outskirt FE** (`4.098% → 3.770%`), **Real Fwd PSNR** (`25.63 → 25.65 dB`), and **Wald $R_e$ structural error** (`4.13% → 3.82%`).
 
-![Classical Baselines and Wald-Protocol Benchmark](../figures/baseline_and_wald_comparison.png)
+![Classical Baselines and Wald-Protocol Benchmark](../figures/04_baseline_and_wald_comparison.png)
 
 | 4-Panel Visual Restoration (6 Stratified Test Galaxies) | Azimuthally Averaged Radial Surface-Brightness Profiles |
 | :---: | :---: |
-| ![4-Panel Restoration](../figures/test_galaxies_restoration_panel.png) | ![Radial Surface-Brightness Profiles](../figures/radial_surface_brightness_profiles.png) |
+| ![4-Panel Restoration](../figures/02_test_galaxies_restoration_panel.png) | ![Radial Surface-Brightness Profiles](../figures/03_radial_surface_brightness_profiles.png) |
 
 *(Full 24-galaxy per-object photometry table is saved in `outputs/test_photometry_metrics.csv`; all `24/24` galaxies achieve Global FE `< 1.37%` and positive $\Delta R_e$ sharpening.)*
 
@@ -79,7 +79,7 @@ Exported with exact elementary `asinh`/`sinh` identities (`opset=18`, `100×100`
 | **ONNX Runtime FP32** | `5.00` | **`60.99`** | **`86.47`** | **`16.40`** | `1.16e-07` | **`0.392%`** | **`0.0000%`** | **`25.65 dB`** | **ACCEPTED (Recommended CPU)** |
 | **ONNX Runtime INT8** | **`1.53`** | `116.65` | `142.70` | `8.57` | `1.65e-04` | **`0.392%`** | **`0.0002%`** | **`25.66 dB`** | **ACCEPTED (3.27× Compact Edge)** |
 
-![ONNX Runtime CPU Latency and Radiometric Guardrail Benchmark](../figures/onnx_latency_benchmark.png)
+![ONNX Runtime CPU Latency and Radiometric Guardrail Benchmark](../figures/05_onnx_latency_benchmark.png)
 
 ---
 

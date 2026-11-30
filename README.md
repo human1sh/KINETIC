@@ -30,7 +30,7 @@ During my DST-SERB research on GALEX UV + SDSS optical merger galaxies at IIA Be
   - [KINETIC Feynman-Style Guide (64 pages, PDF)](docs/feynman_guide/KINETIC_Feynman_Guide.pdf) — Zero-jargon intuitive guide from photons to ONNX edge deployment, with hand-worked toy examples, EO twins, and `30` worked exercises.
   - [KINETIC First-Principles Guide (56 pages, PDF)](docs/first_principles_guide/KINETIC_First_Principles_Guide.pdf) — Graduate-level derivations, formal proofs, full code walkthrough, and a `20`-question TRDDC/Pixxel/GalaxEye interview bank.
 
-![KINETIC 4-Panel Restoration](outputs/figures/test_galaxies_restoration_panel.png)
+![KINETIC 4-Panel Restoration](outputs/figures/02_test_galaxies_restoration_panel.png)
 
 ---
 
