@@ -493,27 +493,40 @@ def generate_diagnostic_figures(cfg: Dict, ckpt_path: str) -> List[Path]:
     #   Col 3: Fractional Light Contribution Difference Delta_f = f_FUV(r) - f_r(r)
     # -------------------------------------------------------------------------
     diag_rows = []
+    init_diags, pred_diags, hi_diags, lo_diags = [], [], [], []
     for rec in records:
+        d_init = compute_uv_optical_radial_diagnostics(rec["fuv_init"], rec["sdr"], px_scale)
         d_pred = compute_uv_optical_radial_diagnostics(rec["pred_hr"], rec["sdr"], px_scale)
+        d_hi = compute_uv_optical_radial_diagnostics(rec["pred_hr"] + rec["std_hr"], rec["sdr"], px_scale)
+        d_lo = compute_uv_optical_radial_diagnostics(np.maximum(rec["pred_hr"] - rec["std_hr"], 0.0), rec["sdr"], px_scale)
+        init_diags.append(d_init)
+        pred_diags.append(d_pred)
+        hi_diags.append(d_hi)
+        lo_diags.append(d_lo)
         diag_rows.append({
             "test_galaxy_idx": rec["idx"],
+            "raw_core_fuv_minus_r": d_init["core_fuv_minus_r"],
+            "raw_outskirt_fuv_minus_r": d_init["outskirt_fuv_minus_r"],
+            "raw_color_gradient": d_init["color_gradient_mag"],
             "global_fuv_minus_r": d_pred["global_fuv_minus_r"],
             "core_fuv_minus_r": d_pred["core_fuv_minus_r"],
             "outskirt_fuv_minus_r": d_pred["outskirt_fuv_minus_r"],
             "color_gradient_out_minus_core": d_pred["color_gradient_mag"],
         })
     reports_dir.mkdir(parents=True, exist_ok=True)
-    pd.DataFrame(diag_rows).to_csv(reports_dir / "uv_optical_radial_diagnostics.csv", index=False)
+    diag_df = pd.DataFrame(diag_rows)
+    diag_df.to_csv(reports_dir / "uv_optical_radial_diagnostics.csv", index=False)
 
-    fig6, axes6 = plt.subplots(n_show, 3, figsize=(15.0, 2.7 * n_show), constrained_layout=True)
-    if n_show == 1:
+    # Figure 6: All held-out test galaxies (24 rows x 3 columns)
+    fig6, axes6 = plt.subplots(n_gal, 3, figsize=(15.0, 2.15 * n_gal), constrained_layout=True)
+    if n_gal == 1:
         axes6 = np.expand_dims(axes6, axis=0)
 
-    for row_idx, rec in enumerate(display_records):
-        d_init = compute_uv_optical_radial_diagnostics(rec["fuv_init"], rec["sdr"], px_scale)
-        d_pred = compute_uv_optical_radial_diagnostics(rec["pred_hr"], rec["sdr"], px_scale)
-        d_hi = compute_uv_optical_radial_diagnostics(rec["pred_hr"] + rec["std_hr"], rec["sdr"], px_scale)
-        d_lo = compute_uv_optical_radial_diagnostics(np.maximum(rec["pred_hr"] - rec["std_hr"], 0.0), rec["sdr"], px_scale)
+    for row_idx, rec in enumerate(records):
+        d_init = init_diags[row_idx]
+        d_pred = pred_diags[row_idx]
+        d_hi = hi_diags[row_idx]
+        d_lo = lo_diags[row_idx]
         r_c = d_pred["r_centers"]
 
         # Col 1: (FUV - r) Color Profile
@@ -523,22 +536,22 @@ def generate_diagnostic_figures(cfg: Dict, ckpt_path: str) -> List[Path]:
         ax0.axhspan(5.0, 9.0, color="#d62728", alpha=0.07)
         ax0.axhline(3.0, color="#1f77b4", linestyle=":", linewidth=0.9, alpha=0.6)
         ax0.axhline(5.0, color="#d62728", linestyle=":", linewidth=0.9, alpha=0.6)
-        ax0.plot(r_c, d_init["fuv_minus_r"], marker="o", markersize=2.8, color="#1f77b4", linewidth=1.4, label="Raw GALEX (4.2\")")
-        ax0.plot(r_c, d_pred["fuv_minus_r"], marker="s", markersize=2.8, color="#d62728", linewidth=1.8, label="KINETIC (±1σ D4)")
+        ax0.plot(r_c, d_init["fuv_minus_r"], marker="o", markersize=2.5, color="#1f77b4", linewidth=1.3, label="Raw GALEX (4.2\")")
+        ax0.plot(r_c, d_pred["fuv_minus_r"], marker="s", markersize=2.5, color="#d62728", linewidth=1.7, label="KINETIC (±1σ D4)")
         ax0.fill_between(r_c, d_hi["fuv_minus_r"], d_lo["fuv_minus_r"], color="#d62728", alpha=0.20)
         ax0.axvline(core_r, color="black", linestyle="--", alpha=0.4, linewidth=0.9)
         ax0.set_ylim(0.5, 7.5)
         ax0.set_xlim(0, 18)
-        ax0.set_ylabel(f"Gal #{rec['idx']}\n(FUV − r) [mag]", fontsize=8.8, fontweight="bold")
+        ax0.set_ylabel(f"Gal #{rec['idx']}\n(FUV − r)", fontsize=8.5, fontweight="bold")
         ax0.grid(alpha=0.25)
         ax0.text(
-            0.03, 0.93,
+            0.03, 0.92,
             f"Global: {d_pred['global_fuv_minus_r']:.2f} | Δ(out−core): {d_pred['color_gradient_mag']:+.2f}",
-            transform=ax0.transAxes, fontsize=7.6, va="top",
-            bbox=dict(boxstyle="round,pad=0.2", facecolor="white", alpha=0.82),
+            transform=ax0.transAxes, fontsize=7.4, va="top",
+            bbox=dict(boxstyle="round,pad=0.18", facecolor="white", alpha=0.82),
         )
         if row_idx == 0:
-            ax0.set_title("A. Calibrated Color (FUV − r)\n(<3 Blue Cloud | 3–5 Green Valley | >5 Red)", fontsize=9.5, fontweight="bold")
+            ax0.set_title("A. Calibrated Color (FUV − r) [AB mag]\n(<3 Blue Cloud | 3–5 Green Valley | >5 Red)", fontsize=9.5, fontweight="bold")
             ax0.legend(fontsize=7.2, loc="lower right")
 
         # Col 2: Normalized UV-to-Optical Excess R_UV/opt(r)
@@ -546,13 +559,13 @@ def generate_diagnostic_figures(cfg: Dict, ckpt_path: str) -> List[Path]:
         ax1.axhline(1.0, color="black", linestyle="-", linewidth=1.1, alpha=0.7)
         ax1.axhspan(1.0, 20.0, color="#1f77b4", alpha=0.07)
         ax1.axhspan(0.05, 1.0, color="#d62728", alpha=0.06)
-        ax1.plot(r_c, d_init["r_uv_opt"], marker="o", markersize=2.8, color="#1f77b4", linewidth=1.4, label="Raw GALEX")
-        ax1.plot(r_c, d_pred["r_uv_opt"], marker="s", markersize=2.8, color="#d62728", linewidth=1.8, label="KINETIC")
+        ax1.plot(r_c, d_init["r_uv_opt"], marker="o", markersize=2.5, color="#1f77b4", linewidth=1.3, label="Raw GALEX")
+        ax1.plot(r_c, d_pred["r_uv_opt"], marker="s", markersize=2.5, color="#d62728", linewidth=1.7, label="KINETIC")
         ax1.axvline(core_r, color="black", linestyle="--", alpha=0.4, linewidth=0.9)
         ax1.set_yscale("log")
         ax1.set_ylim(0.08, 12.0)
         ax1.set_xlim(0, 18)
-        ax1.set_ylabel(r"$\mathcal{R}_{\mathrm{UV/opt}}(r)$", fontsize=9.0)
+        ax1.set_ylabel(r"$\mathcal{R}_{\mathrm{UV/opt}}$", fontsize=8.8)
         ax1.grid(True, which="both", alpha=0.25)
         if row_idx == 0:
             ax1.set_title("B. Normalized UV/Optical Excess (sSFR Proxy)\n(>1 = UV/SFR-Dominated | <1 = Optical-Dominated)", fontsize=9.5, fontweight="bold")
@@ -565,19 +578,82 @@ def generate_diagnostic_figures(cfg: Dict, ckpt_path: str) -> List[Path]:
         ax2.axhline(0.0, color="black", linewidth=0.9)
         ax2.axvline(core_r, color="black", linestyle="--", alpha=0.4, linewidth=0.9)
         ax2.set_xlim(0, 18)
-        ax2.set_ylabel(r"$\Delta f(r)$ [%]", fontsize=9.0)
+        ax2.set_ylabel(r"$\Delta f$ [%]", fontsize=8.8)
         ax2.grid(axis="y", alpha=0.25)
         if row_idx == 0:
             ax2.set_title("C. Fractional Light Excess Δf = f_FUV − f_r\n(Blue >0: Excess SFR | Red <0: Excess Optical Mass)", fontsize=9.5, fontweight="bold")
 
-        if row_idx == n_show - 1:
+        if row_idx == n_gal - 1:
             for col_idx in range(3):
-                axes6[row_idx, col_idx].set_xlabel("Galactocentric Radius [arcsec]", fontsize=9.0)
+                axes6[row_idx, col_idx].set_xlabel("Galactocentric Radius [arcsec]", fontsize=9.2)
 
     color_fig = fig_dir / "06_radial_color_and_uv_excess_profiles.png"
-    fig6.savefig(color_fig, dpi=300)
+    fig6.savefig(color_fig, dpi=180)
     plt.close(fig6)
     saved_paths.append(color_fig)
+
+    # -------------------------------------------------------------------------
+    # Figure 7: Population-Level Color Gradient Summary Across All 24 Test Galaxies
+    # -------------------------------------------------------------------------
+    fig7, (ax7a, ax7b) = plt.subplots(1, 2, figsize=(13.5, 5.6), constrained_layout=True)
+
+    raw_c = diag_df["raw_core_fuv_minus_r"].to_numpy()
+    raw_o = diag_df["raw_outskirt_fuv_minus_r"].to_numpy()
+    kin_c = diag_df["core_fuv_minus_r"].to_numpy()
+    kin_o = diag_df["outskirt_fuv_minus_r"].to_numpy()
+    raw_g = diag_df["raw_color_gradient"].to_numpy()
+    kin_g = diag_df["color_gradient_out_minus_core"].to_numpy()
+
+    # Panel A: Core vs Outskirt (FUV - r) with Raw -> KINETIC arrows
+    lo_lim = min(float(np.min([raw_c, kin_c, raw_o, kin_o])) - 0.4, 1.5)
+    hi_lim = max(float(np.max([raw_c, kin_c, raw_o, kin_o])) + 0.4, 5.8)
+    ax7a.plot([lo_lim, hi_lim], [lo_lim, hi_lim], color="black", linestyle="--", linewidth=1.2, label="Flat Gradient (Core = Outskirt)")
+    ax7a.fill_between([lo_lim, hi_lim], [lo_lim, hi_lim], hi_lim, color="#1f77b4", alpha=0.06)
+    ax7a.fill_between([lo_lim, hi_lim], lo_lim, [lo_lim, hi_lim], color="#d62728", alpha=0.05)
+
+    for rc, ro, kc, ko in zip(raw_c, raw_o, kin_c, kin_o):
+        ax7a.annotate(
+            "", xy=(kc, ko), xytext=(rc, ro),
+            arrowprops=dict(arrowstyle="->", color="gray", alpha=0.55, lw=1.0),
+        )
+    ax7a.scatter(raw_c, raw_o, s=42, facecolors="none", edgecolors="#1f77b4", linewidths=1.5, label="Raw GALEX (4.2\" PSF)", zorder=3)
+    ax7a.scatter(kin_c, kin_o, s=44, color="#d62728", marker="s", label="KINETIC Tri-Band", zorder=4)
+    ax7a.text(lo_lim + 0.15, hi_lim - 0.25, "Central Starburst\n(Blue Core, Δ > 0)", fontsize=8.8, fontweight="bold", color="#1f77b4", va="top")
+    ax7a.text(hi_lim - 0.15, lo_lim + 0.15, "Inside-Out Quenching /\nOuter SF Disk (Δ < 0)", fontsize=8.8, fontweight="bold", color="#b22222", ha="right", va="bottom")
+    ax7a.set_xlim(lo_lim, hi_lim)
+    ax7a.set_ylim(lo_lim, hi_lim)
+    ax7a.set_xlabel("Core (0\"–4\") Color (FUV − r) [AB mag]", fontsize=9.5)
+    ax7a.set_ylabel("Outskirt (4\"–16\") Color (FUV − r) [AB mag]", fontsize=9.5)
+    ax7a.set_title(f"A. Core vs. Outskirt Color Across All {n_gal} Unseen Galaxies\n(Arrows: Raw 4.2\" GALEX → KINETIC Deconvolved)", fontsize=10, fontweight="bold")
+    ax7a.grid(alpha=0.25)
+    ax7a.legend(fontsize=8.2, loc="upper left", bbox_to_anchor=(0.0, 0.87))
+
+    # Panel B: Paired Per-Galaxy Radial Color Gradient Shift (sorted by KINETIC gradient)
+    order = np.argsort(kin_g)
+    y_pos = np.arange(n_gal)
+    ax7b.axvline(0.0, color="black", linestyle="--", linewidth=1.1)
+    ax7b.axvspan(0.0, max(3.2, float(np.max(kin_g)) + 0.3), color="#1f77b4", alpha=0.06)
+    ax7b.axvspan(min(-2.2, float(np.min(raw_g)) - 0.3), 0.0, color="#d62728", alpha=0.05)
+
+    for rank, gidx in enumerate(order):
+        ax7b.plot([raw_g[gidx], kin_g[gidx]], [rank, rank], color="gray", alpha=0.6, linewidth=1.2)
+    ax7b.scatter(raw_g[order], y_pos, s=36, facecolors="none", edgecolors="#1f77b4", linewidths=1.5, label=f"Raw GALEX (med {np.median(raw_g):+.2f})", zorder=3)
+    ax7b.scatter(kin_g[order], y_pos, s=38, color="#d62728", marker="s", label=f"KINETIC (med {np.median(kin_g):+.2f})", zorder=4)
+    ax7b.set_yticks(y_pos, [f"Gal #{int(diag_df.iloc[idx]['test_galaxy_idx'])}" for idx in order], fontsize=7.8)
+    ax7b.set_xlabel("Radial Color Gradient Δ(FUV − r) = Outskirt − Core [mag]", fontsize=9.5)
+    ax7b.set_title(
+        f"B. PSF-Induced Gradient Bias Corrected Across {n_gal} Galaxies\n"
+        f"(Central Starbursts Δ>0: Raw {int(np.sum(raw_g > 0))}/{n_gal} → KINETIC {int(np.sum(kin_g > 0))}/{n_gal})",
+        fontsize=10,
+        fontweight="bold",
+    )
+    ax7b.grid(axis="x", alpha=0.25)
+    ax7b.legend(fontsize=8.2, loc="lower right")
+
+    pop_fig = fig_dir / "07_population_color_gradient_summary.png"
+    fig7.savefig(pop_fig, dpi=300)
+    plt.close(fig7)
+    saved_paths.append(pop_fig)
 
     for p in saved_paths:
         print(f"[KINETIC Viz] Saved -> {p}")

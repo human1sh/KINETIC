@@ -50,9 +50,11 @@ Using calibrated AB zeropoints (`ZP_FUV = 18.82`, `ZP_r = 22.50`), `compute_uv_o
 2. **Normalized UV-to-Optical Excess (sSFR Proxy)** $\mathcal{R}_{\text{UV/opt}}(r) = [I_{\text{FUV}}(r)/I_r(r)] / [\Sigma I_{\text{FUV}}/\Sigma I_r]$ (`> 1` UV/SFR-dominated, `< 1` optical-dominated).
 3. **Fractional Light Excess** $\Delta f(r) = f_{\text{FUV}}(r) - f_r(r)$ (pinpointing radial annuli with excess star formation vs. stellar mass).
 
-Notably, on compact central starbursts (`Gal #0`, `Gal #9`), raw `4.2″` GALEX PSF smearing **inverted** the apparent core excess ($\mathcal{R}_{\text{UV/opt}}(r<3″) < 1$), whereas KINETIC recovers the true Blue Cloud central starburst ($\Delta(\text{out}-\text{core}) = +1.16, +1.31\text{ mag}$) while preserving inside-out quenching / outer star-forming rings on `Gal #4, #13, #18, #23` ($\Delta(\text{out}-\text{core}) = -0.30$ to $-1.09\text{ mag}$).
+Across all `24` unseen test galaxies, raw `4.2″` GALEX PSF smearing systematically biased radial color gradients negative (`median = -1.01 mag`, classifying only **`1/24`** as central starbursts). After KINETIC upward resolution matching (`median = -0.01 mag`), **`11/24` (`46%`)** are recovered as genuine central starbursts ($\Delta(\text{out}-\text{core}) > 0$) while **`13/24` (`54%`)** remain inside-out quenching / outer star-forming disks ($\Delta < 0$).
 
-![Resolution-Matched UV vs. Optical Radial Diagnostics](../figures/06_radial_color_and_uv_excess_profiles.png)
+![Population-Level Color Gradient Summary Across All 24 Test Galaxies](../figures/07_population_color_gradient_summary.png)
+
+![Resolution-Matched UV vs. Optical Radial Diagnostics (All 24 Test Galaxies)](../figures/06_radial_color_and_uv_excess_profiles.png)
 
 ---
 
