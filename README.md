@@ -1,92 +1,59 @@
-# UV-OptoFuse (KINETIC)
-### Physics-Informed Multi-Modal Super-Resolution & PSF Deconvolution for Astronomical Imaging
+# KINETIC
+### Physics-Unrolled Cross-Sensor Super-Resolution & Radiometric PSF Deconvolution
 
 > **Kernel-Informed Cross-Band Image Enhancement & Radiometric Transfer**  
-> Author: [@human1sh](https://github.com/human1sh) · IISER Pune BS-MS · Former Researcher: IUCAA, IIA Bengaluru, IIT Indore
+> *"In astronomical imaging — and Earth Observation — a model that sharpens an image but alters the flux has broken the measurement."*  
+> Author: [@human1sh](https://github.com/human1sh) · IISER Pune BS-MS · DST-SERB Project Associate – I (IIA Bengaluru)
 
 ---
 
-## Motivation
+## Executive Summary
 
-GALEX FUV (~4.2″ FWHM PSF, 1.5″/pixel) and SDSS optical (~1.3″ FWHM PSF, 0.396″/pixel) represent a physically mismatched multi-band telescope pair with a **~3× spatial resolution gap**. Standard reprojection preserves flux but cannot recover the information destroyed by the coarser PSF.
+During my DST-SERB research on GALEX UV + SDSS optical merger galaxies at IIA Bengaluru, studying **radial variations in star formation** hit a hard instrumental ceiling: native **GALEX Far-UV** (`~4.2″` FWHM PSF, `1.5″/px`) spans only `~27×27` pixels across a `40″` galaxy cutout, physically capping concentric photometry to **~9–10 coarse radial apertures** heavily blended by PSF wings — whereas **SDSS r-band** (`~1.3″` FWHM, `0.396″/px`) resolves the same galaxy's core, disk, and tidal structure across `100×100` pixels.
 
-This project uses **high-resolution SDSS r-band structural information as spatial guidance** to super-resolve and deconvolve low-resolution GALEX FUV galaxy cutouts — while strictly conserving integrated photometric flux via an explicit forward-model PSF physics loss.
+**KINETIC** bridges this **~3.2× spatial resolution gap** by using high-resolution `1.3″` SDSS optical morphology as structural guidance to deconvolve and super-resolve `4.2″` GALEX FUV galaxies onto the `4×` finer SDSS grid — while strictly conserving both **global** and **outer-disk (`4″–16″`)** radiometric flux.
 
-**Direct EO analogy:** Recovering ground-resolved detail beyond physical aperture limits without radiometric distortion (e.g., fusing Sentinel-2 10 m bands with MODIS spectral bands).
+### Headline Held-Out Test Results (`24` Unseen Galaxies from `193`-Galaxy Mass-Stratified Catalog)
+
+| Method | Real Global Flux Err (↓) | Real Outskirt `4″–16″` FE (↓) | Real $\Delta R_e$ Sharpening | Real Fwd LR PSNR (↑) | Wald GT PSNR / SSIM | Wald $R_e$ Err (↓) |
+| :--- | :---: | :---: | :---: | :---: | :---: | :---: |
+| **Bicubic Upsampling** | `0.145%` | `22.879%` | `-1.76%` | `23.56 dB` | `30.28 dB` / `0.9069` | `59.86%` |
+| **Richardson–Lucy (`15 iter`)** | `0.275%` | `6.332%` | `+22.52%` | `25.63 dB` | **`35.56 dB`** / **`0.9490`** | `5.57%` |
+| **KINETIC (No-Guide Ablation)** | `0.399%` | `4.098%` | `+28.95%` | `25.63 dB` | `35.55 dB` / `0.9316` | `4.13%` |
+| **KINETIC (SDSS-Guided)** | **`0.392%`** *(all 24/24 `<1.4%`)* | **`3.770%`** *(1.7× vs RL, 6.1× vs Bicubic)* | **`+28.56%`** *(24/24 positive)* | **`25.65 dB`** *(best)* | `35.45 dB` / `0.9315` | **`3.82%`** *(best)* |
+
+- **ONNX Runtime CPU Edge Deployment (`100×100` galaxy, audited on all `24` test galaxies):**
+  - **ORT FP32 (`5.00 MB`):** **`60.99 ms` (`16.4 FPS`)**, `0.0000%` flux drift, `1.16e-07` max abs diff vs. PyTorch (**ACCEPTED**).
+  - **ORT INT8 (`1.53 MB`, `3.27×` smaller):** `116.65 ms` (`8.6 FPS`), `0.0002%` flux drift, `+0.01 dB` PSNR drift (**ACCEPTED**).
+- **Reports:** Read the plain-language summary in [REPORT_SIMPLE.md](outputs/reports/REPORT_SIMPLE.md) and the full methodological ablation & failure-mode audit in [REPORT_TECHNICAL.md](outputs/reports/REPORT_TECHNICAL.md).
+
+![KINETIC 4-Panel Restoration](outputs/figures/test_galaxies_restoration_panel.png)
 
 ---
 
-## Pipeline Architecture
+## Architecture: 3-Stage Physics-Unrolled `KineticNet`
 
 ```
-GALEX FUV (1.5"/px)   SDSS r-band (0.396"/px)
-       │                       │
-  [sky subtract]          [sky subtract]
-  [reproject →]          [reproject →]
-       │                       │
-  fuv_hr_init            sdr_hr
-  [B,1,100,100]         [B,1,100,100]
-       │                       │
-       └──────── KineticNet ───┘
-                     │
-              [SPADE modulation]
-              [Residual U-Net]
-                     │
-            fuv_hr_pred [B,1,100,100]
-                     │
-            ┌────────┴────────┐
-     [PSF ⊛ 4.2"]     [flux audit]
-     [↓4× area pool]         │
-     fuv_lr_reproj    < 2% error?
-            │
-     ℒ_phys = ‖ fuv_lr_reproj − fuv_lr_obs ‖₁ (spatially weighted)
-            + λ_flux · |Σ reproj − Σ obs| / |Σ obs|
-            + λ_tv  · edge-guided TV
-            + λ_leak· gradient leakage penalty
+GALEX FUV (1.5"/px, 4.2" PSF)          SDSS r-band (0.396"/px, 1.3" PSF)
+             │                                         │
+ [Poisson mean sky-sub + TAN WCS]           [CCD median sky-sub + TAN WCS]
+             │                                         │
+       fuv_hr_init [1,100,100]               sdr_hr_norm [1,100,100]
+             │                                         │
+   Stage 1: 12-Step Unrolled Richardson–Lucy           │
+            (exact 31×31 Moffat PSF kernel)            │
+             │                                         │
+   Stage 2: Invertible Luptitude (asinh/sinh) ◄── [SPADE Sobel Modulator]
+            Dual-Branch Residual U-Net (±0.45)
+             │
+   Stage 3: Differentiable Radiometric Flux-Conservation Layer
+             │
+       fuv_hr_pred [1,100,100] (linear physical CPS flux)
+             │
+   ┌─────────┴──────────┐
+[Moffat PSF ⊛ + ↓4×]  [Photometry Audit]
+ fuv_lr_reproj [25×25]  Global & 4″–16″ Outskirt FE + ∂x,∂y Structure Loss
 ```
-
----
-
-## Model: KineticNet
-
-**Dual-Branch Physics-Guided U-Net** with SPADE-style spatial modulation:
-
-| Branch | Input | Purpose |
-|--------|-------|---------|
-| UV encoder | `fuv_hr_init` (reprojected FUV, HR grid) | Extract UV morphology features |
-| Guide encoder | `[sdr_norm, ∂x, ∂y]` (Sobel stack) | Extract structural spatial edges |
-| Modulator | `OpticalSpatialModulator` (bounded γ, β) | Inject structural cues without flux leakage |
-| Decoder | Transposed conv + skip | Reconstruct deconvolved HR UV map |
-
-Output `fuv_hr_pred` is a **residual correction** on top of the bilinear FUV estimate, rescaled back to physical CPS flux units.
-
-**Parameters:** ~1.1 M (base_ch=32) — runs on CPU or 4 GB+ VRAM.
-
----
-
-## Physics-Consistency Loss
-
-$$\mathcal{L} = \underbrace{\left\| w \cdot \frac{(H_{\text{FUV}} \ast \hat{I}_{\text{FUV}})_{\downarrow} - I_{\text{FUV}}^{\text{obs}}}{\max I_{\text{FUV}}^{\text{obs}}} \right\|_1}_{\text{PSF forward model}} + \lambda_{\text{flux}} \underbrace{\frac{|\Sigma_{\text{reproj}} - \Sigma_{\text{obs}}|}{|\Sigma_{\text{obs}}|}}_{\text{flux conservation}} + \lambda_{\text{tv}} \underbrace{\mathcal{L}_{\text{TV}}^{\text{edge-guided}}}_{\text{smoothness}} + \lambda_{\text{leak}} \underbrace{\mathcal{L}_{\text{leak}}}_{\text{anti-leakage}}$$
-
-where $w = 1 + (w_{\text{out}} - 1)(1 - I_{\text{rel}})$ upweights faint outskirt pixels, and $(H_{\ast})_\downarrow$ is convolution with the **Moffat PSF kernel** followed by **flux-conserving average pooling × s²**.
-
-> **Key correctness constraint:** The flux conservation term compares the *forward-model reprojected output* against the *observed LR image* — both on the same 25×25 LR pixel grid — ensuring no spurious pixel-area factor corrupts the loss.
-
----
-
-## Data
-
-**48 paired GALEX FUV + SDSS r-band galaxy cutouts** (archival), stored as:
-```
-data/
-├── FUV/   IMG-FUV-{RA},{DEC},{z},{log_M},{param}.fits   (48 files)
-└── SDR/   IMG-SDR-{RA},{DEC},{z},{log_M},{param}.fits   (48 files)
-```
-
-Filename encodes: RA (deg), Dec (deg), redshift z, log stellar mass log M★, structural parameter.
-
-Reprojected onto a common 100×100 px @ 0.396″/px TAN WCS grid (39.6″ FOV).  
-LR coarse grid: 25×25 px @ 1.584″/px (matches GALEX native ~1.5″/px).
 
 ---
 
@@ -96,113 +63,57 @@ LR coarse grid: 25×25 px @ 1.584″/px (matches GALEX native ~1.5″/px).
 # 0. Install dependencies
 pip install -r requirements.txt
 
-# Run the full 7-stage pipeline end-to-end (default)
+# 1. Run full end-to-end pipeline (inspect → preprocess → train → eval → export → visualize)
 python main.py
 
 # Or run individual stages:
-# 1. Inspect & pair FITS files → generates data/processed/paired_manifest.csv
-python main.py inspect
-
-# 2. WCS align, sky subtract, reproject → generates data/processed/tensors/*.npz
 python main.py preprocess
-
-# 3. Verify dataset shapes and splits
-python main.py verify-dataset
-
-# 4. Train KineticNet (80 epochs, ~30 min on CPU for 48 galaxies)
 python main.py train
-
-# 5. Run held-out photometry benchmark on saved checkpoint
 python main.py eval --ckpt outputs/checkpoints/kinetic_best.pt
-
-# 6. Export to ONNX + CPU latency benchmark
 python main.py export --ckpt outputs/checkpoints/kinetic_best.pt
-
-# 7. Generate restoration panels & radial surface-brightness profiles
 python main.py visualize --ckpt outputs/checkpoints/kinetic_best.pt
+
+# Run physics, flux-conservation, Poisson sky, and leak-free split unit tests
+pytest -v
 ```
-
----
-
-## Validation Tracks
-
-| Track | Ground Truth | Metric |
-|-------|-------------|--------|
-| **Real GALEX+SDSS** | Forward-model consistency | Flux error < 2%, LR PSNR/SSIM |
-| **Synthetic PSF-degraded SDSS** | Original HR SDSS r-band | Pixel-level PSNR / SSIM |
-| **Aperture photometry** | Integrated flux conservation | `global_flux_err_pct` |
-| **Morphology** | Half-light radius R_e sharpening | `re_sharpening_pct` |
 
 ---
 
 ## Repository Structure
 
 ```
-UV-OptoFuse/
-├── configs/
-│   └── default.yaml          Physics, training, and path configuration
-├── data/
-│   ├── FUV/                  Raw GALEX FUV FITS cutouts
-│   ├── SDR/                  Raw SDSS r-band FITS cutouts
-│   └── processed/            WCS-aligned NPZ tensors + manifest CSV
-├── notebooks/
-│   └── 01_inspect_fits.ipynb FITS header inspection & galaxy visualization
-├── outputs/
-│   ├── checkpoints/          Best model checkpoint (.pt)
-│   ├── onnx/                 Exported ONNX model
-│   └── test_photometry_metrics.csv  Per-galaxy validation results
+6_KINETIC/
+├── configs/default.yaml              # Physics, model, and training configuration
+├── data/                             # 193 paired GALEX FUV / NUV + SDSS r-band FITS & NPZ tensors
 ├── src/
-│   ├── dataset.py            KineticMultiModalDataset + stratified splits
-│   ├── export_onnx.py        ONNX export + CPU latency benchmark
-│   ├── fits_inspector.py     FITS pairing, header audit, manifest generation
-│   ├── loss.py               KineticPhysicsLoss (PSF + flux + TV + leakage)
-│   ├── model.py              KineticNet dual-branch U-Net + SPADE modulator
-│   ├── photometry.py         Aperture flux, R_e, PSNR/SSIM evaluation
-│   └── visualize.py          Restoration panels & radial surface-brightness profiles
-│   ├── psf_physics.py        Differentiable Gaussian/Moffat PSF forward operator
-│   └── wcs_aligner.py        Sky subtraction, WCS reprojection, flux rescaling
-├── main.py                   CLI entry point (inspect → preprocess → train → eval → export)
-├── requirements.txt
-└── README.md
+│   ├── fits_inspector.py             # FITS pairing & header audit
+│   ├── wcs_aligner.py                # Poisson-safe sky subtraction, TAN WCS alignment, flux rescaling
+│   ├── dataset.py                    # Mass-stratified 145/24/24 splits + D4 flux-preserving augmentation
+│   ├── psf_physics.py                # Differentiable Moffat/Gaussian PSF forward operator
+│   ├── model.py                      # 3-Stage Physics-Unrolled KineticNet (~1.1M params)
+│   ├── loss.py                       # Forward-PSF + ∂x,∂y structure + global & 4″–16″ flux + TV + anti-leak
+│   ├── baselines.py                  # Flux-conserving Bicubic, Richardson–Lucy, and Wald-protocol helpers
+│   ├── photometry.py                 # Aperture flux, outskirt flux, R_e sharpening, PSNR/SSIM audit
+│   ├── train.py                      # Full-galaxy training + real & Wald-protocol baseline evaluation
+│   ├── export_onnx.py                # ONNX FP32/INT8 export + CPU benchmark + radiometric drift guardrail
+│   └── visualize.py                  # 5 publication-grade diagnostic & benchmark figures
+├── tests/test_psf_physics.py         # 5/5 passing physics, flux, Poisson sky & split tests
+├── outputs/
+│   ├── checkpoints/kinetic_best.pt
+│   ├── onnx/                         # kinetic_net.onnx (FP32) & kinetic_net_int8.onnx (INT8)
+│   ├── figures/                      # 5 publication-grade PNG figures (300 DPI)
+│   └── reports/                      # REPORT_SIMPLE.md, REPORT_TECHNICAL.md, JSON/CSV benchmarks
+└── main.py
 ```
 
 ---
 
-## Configuration
+## Domain Transferability (Astro → Earth Observation)
 
-Key physics parameters (`configs/default.yaml`):
-
-| Parameter | Value | Rationale |
-|-----------|-------|-----------|
-| `target_pixel_scale_arcsec` | 0.396 | Native SDSS r-band pixel scale |
-| `galex_fuv_fwhm_arcsec` | 4.2 | GALEX FUV nominal PSF FWHM |
-| `psf_kernel_size_px` | 31 | 31 × 0.396″ = 12.3″ ≫ 2.9× FWHM |
-| `downsample_factor` | 4 | 0.396 → 1.584″/px ≈ GALEX native grid |
-| `cutout_size_px` | 100 | 39.6″ FOV, divisible by 4 |
-| `lambda_flux` | 0.25 | Aperture flux conservation weight |
-| `lambda_grad_leak` | 0.02 | Anti-leakage penalty weight |
-
----
-
-## Domain Transferability
-
-| Astronomical domain | Earth Observation analogy |
-|---------------------|--------------------------|
-| GALEX FUV (4.2″ PSF) | MODIS 500 m band |
-| SDSS r-band (1.3″ PSF) | Sentinel-2 10 m band |
-| PSF forward model loss | Radiometric consistency constraint |
-| Flux conservation | Reflectance preservation in pan-sharpening |
-| R_e sharpening metric | Ground-resolved distance recovery |
-
----
-
-## Citation / Acknowledgment
-
-If you use this codebase, please acknowledge:
-- **GALEX** data: Martin et al. (2005), *ApJL*, 619, L1
-- **SDSS** data: York et al. (2000), *AJ*, 120, 1579
-- **reproject**: Robitaille et al., Astropy Collaboration
-
----
-
-*Built as a physics-informed CV/SciML portfolio project targeting EO and space instrumentation R&D roles.*
+| Astronomical Domain | Earth Observation Analogy |
+| :--- | :--- |
+| GALEX FUV (`4.2″` PSF, `1.5″/px`) | MODIS `500 m` / Landsat thermal / coarse hyperspectral band |
+| SDSS r-band (`1.3″` PSF, `0.396″/px`) | Sentinel-2 `10 m` / Cartosat panchromatic guide band |
+| Moffat PSF forward consistency | Sensor MTF radiometric consistency constraint |
+| Global & `4″–16″` outskirt flux conservation | Reflectance & energy conservation in pan-sharpening |
+| $R_e$ sharpening & structural gradient fidelity | Ground-resolved distance (GRD) & edge recovery |

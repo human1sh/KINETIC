@@ -1,6 +1,7 @@
 import torch
 import torch.nn as nn
 import torch.nn.functional as F
+from src.psf_physics import build_moffat_psf_kernel
 
 
 class ConvBlock(nn.Module):
@@ -52,9 +53,30 @@ class KineticNet(nn.Module):
       - fuv_hr_pred: [B, 1, H, W] deconvolved, super-resolved map in exact physical flux units
     """
 
-    def __init__(self, base_ch: int = 32, use_positivity_head: bool = True):
+    def __init__(
+        self,
+        base_ch: int = 32,
+        use_positivity_head: bool = True,
+        enforce_flux_conservation: bool = True,
+        rl_steps: int = 12,
+        psf_fwhm_arcsec: float = 4.2,
+        pixel_scale_arcsec: float = 0.396,
+        psf_kernel_size: int = 31,
+    ):
         super().__init__()
         self.use_positivity_head = use_positivity_head
+        self.enforce_flux_conservation = enforce_flux_conservation
+        self.rl_steps = rl_steps
+        self.psf_pad = psf_kernel_size // 2
+
+        psf_k = build_moffat_psf_kernel(
+            fwhm_arcsec=psf_fwhm_arcsec,
+            beta=2.5,
+            pixel_scale_arcsec=pixel_scale_arcsec,
+            kernel_size=psf_kernel_size,
+        )
+        self.register_buffer("psf_kernel", psf_k)
+        self.register_buffer("psf_kernel_flip", torch.flip(psf_k, dims=[2, 3]))
 
         self.guide_enc1 = ConvBlock(3, base_ch)
         self.guide_enc2 = ConvBlock(base_ch, base_ch * 2)
@@ -91,13 +113,40 @@ class KineticNet(nn.Module):
         gy = F.conv2d(padded, self.sobel_y)
         return torch.cat([sdr_norm, gx, gy], dim=1)
 
+    def _unrolled_rl_deconv(self, uv_pos: torch.Tensor) -> torch.Tensor:
+        """Fixed-kernel physics-unrolled Richardson–Lucy warm start on the HR grid."""
+        if self.rl_steps <= 0:
+            return uv_pos
+        p = self.psf_pad
+        est = torch.clamp(uv_pos, min=1e-8)
+        for _ in range(self.rl_steps):
+            blurred = F.conv2d(F.pad(est, (p, p, p, p), mode="reflect"), self.psf_kernel).clamp(min=1e-8)
+            ratio = uv_pos / blurred
+            corr = F.conv2d(F.pad(ratio, (p, p, p, p), mode="reflect"), self.psf_kernel_flip)
+            est = est * corr
+        return torch.clamp(est, min=0.0)
+
     def forward(self, fuv_hr_init: torch.Tensor, sdr_hr_norm: torch.Tensor) -> torch.Tensor:
-        scale = torch.clamp(fuv_hr_init.amax(dim=(2, 3), keepdim=True), min=1e-6)
-        uv_norm = fuv_hr_init / scale
+        # Stage 1: Exact physics-unrolled Richardson–Lucy deconvolution warm start
+        # (detached during training since PSF kernel is fixed physics — zero extra backprop cost)
+        uv_pos = torch.clamp(fuv_hr_init, min=0.0)
+        with torch.no_grad():
+            uv_rl = self._unrolled_rl_deconv(uv_pos)
+
+        # Stage 2: Invertible arcsinh (Luptitude) cross-sensor U-Net refinement
+        # Resolves faint outer-disk star formation alongside deconvolved bright cores,
+        # suppresses RL Poisson speckle, and injects 1.3" optical morphology via SPADE.
+        scale = torch.clamp(uv_rl.amax(dim=(2, 3), keepdim=True), min=1e-6)
+        softening = 0.05 * scale
+
+        # Exact elementary asinh(x) = log(x + sqrt(x^2 + 1)) for universal ONNX export
+        x_ratio = uv_rl / softening
+        u_in = torch.log(x_ratio + torch.sqrt(x_ratio * x_ratio + 1.0))
+        uv_enc_in = u_in / 3.6888795
         guide_in = self._extract_guide_stack(sdr_hr_norm)
 
         g1 = self.guide_enc1(guide_in)
-        u1 = self.mod1(self.uv_enc1(uv_norm), g1)
+        u1 = self.mod1(self.uv_enc1(uv_enc_in), g1)
 
         g2 = self.guide_enc2(F.avg_pool2d(g1, 2))
         u2 = self.mod2(self.uv_enc2(F.avg_pool2d(u1, 2)), g2)
@@ -110,11 +159,21 @@ class KineticNet(nn.Module):
         d2 = self.dec2(torch.cat([self.up2(b), u2], dim=1))
         d1 = self.dec1(torch.cat([self.up1(d2), u1], dim=1))
 
-        # Smooth, bounded residual around the observed UV light distribution
-        delta_norm = 0.35 * torch.tanh(self.out_conv(d1))
-        pred_physical = (uv_norm + delta_norm) * scale
-
+        # Bounded Luptitude residual in [-0.45, +0.45] around the physics-unrolled RL estimate:
+        # Exact RL warm start at initialization (out_conv is zero-initialized),
+        # allowing +/-57% cross-sensor refinement without over-sharpening noisy exposures.
+        delta_u = 0.45 * torch.tanh(self.out_conv(d1))
+        u_out = u_in + delta_u
         if self.use_positivity_head:
-            pred_physical = torch.clamp(pred_physical, min=0.0)
+            u_out = torch.clamp(u_out, min=0.0)
+
+        # Exact elementary sinh(u) = 0.5 * (exp(u) - exp(-u)) for universal ONNX export
+        pred_physical = softening * (0.5 * (torch.exp(u_out) - torch.exp(-u_out)))
+
+        # Stage 3: Differentiable radiometric flux-conservation layer
+        if self.enforce_flux_conservation:
+            target_flux = uv_pos.sum(dim=(1, 2, 3), keepdim=True)
+            pred_flux = pred_physical.sum(dim=(1, 2, 3), keepdim=True)
+            pred_physical = pred_physical * (target_flux / torch.clamp(pred_flux, min=1e-8))
 
         return pred_physical

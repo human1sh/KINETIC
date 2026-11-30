@@ -80,8 +80,8 @@ class KineticMultiModalDataset(Dataset):
         self.npz_paths = npz_paths
         self.mode = mode
         self.patch_size = patch_size_px
-        self.patches_per_galaxy = patches_per_galaxy if mode == "real" else 1
-        self.augment_d4 = augment_d4 and (mode == "real")
+        self.patches_per_galaxy = patches_per_galaxy if mode in ("real", "full_galaxy_aug") else 1
+        self.augment_d4 = augment_d4 and (mode in ("real", "full_galaxy_aug"))
         self.rng = np.random.default_rng(seed)
 
         self.cache = []
@@ -139,6 +139,10 @@ class KineticMultiModalDataset(Dataset):
             fuv_hr_patch = fuv_hr
             sdr_hr_patch = sdr_hr
             fuv_lr_patch = fuv_lr
+            if self.augment_d4:
+                fuv_hr_patch, sdr_hr_patch, fuv_lr_patch = apply_d4_augmentation(
+                    [fuv_hr_patch, sdr_hr_patch, fuv_lr_patch], self.rng
+                )
 
         sdr_scale = max(float(np.percentile(np.abs(sdr_hr_patch), 99.0)), 1e-6)
         sdr_norm = np.arcsinh(sdr_hr_patch / sdr_scale)

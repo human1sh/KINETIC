@@ -1,5 +1,7 @@
-"""Physics & flux-conservation unit tests for KINETIC."""
+"""Physics, radiometric flux-conservation, Poisson sky, and leak-free split tests for KINETIC."""
 
+from pathlib import Path
+import numpy as np
 import torch
 
 from src.psf_physics import (
@@ -7,6 +9,9 @@ from src.psf_physics import (
     build_gaussian_psf_kernel,
     build_moffat_psf_kernel,
 )
+from src.model import KineticNet
+from src.wcs_aligner import subtract_border_sky
+from src.dataset import create_galaxy_splits
 
 
 def test_psf_kernels_are_normalized() -> None:
@@ -23,3 +28,43 @@ def test_forward_operator_conserves_total_flux() -> None:
     lr = op(hr)
     assert lr.shape == (1, 1, 16, 16)
     assert torch.isclose(lr.sum(), hr.sum(), rtol=1e-3)
+
+
+def test_kinetic_net_conserves_flux_and_nonnegativity() -> None:
+    model = KineticNet(base_ch=16, use_positivity_head=True, enforce_flux_conservation=True)
+    model.eval()
+    fuv = torch.rand(2, 1, 64, 64) * 1e-3
+    sdr = torch.randn(2, 1, 64, 64)
+    with torch.no_grad():
+        pred = model(fuv, sdr)
+    assert pred.shape == fuv.shape
+    assert float(pred.min()) >= 0.0
+    assert torch.allclose(pred.sum(dim=(1, 2, 3)), fuv.sum(dim=(1, 2, 3)), rtol=1e-4)
+
+
+def test_poisson_sky_subtraction_preserves_zero_photon_pixels() -> None:
+    rng = np.random.default_rng(0)
+    # Simulate a 300s GALEX FUV cutout: 90% zero-photon sky, 10% 1-photon sky (0.0033 cps) + bright galaxy center
+    img = np.zeros((27, 27), dtype=np.float64)
+    sky_hits = rng.random((27, 27)) < 0.10
+    img[sky_hits] = 0.0033
+    img[11:16, 11:16] += 0.015  # central galaxy
+
+    sub, sky_est, _ = subtract_border_sky(img, border_width=6, sigma=3.0, photon_counting=True)
+    # True sky rate is ~0.10 * 0.0033 = 0.00033 cps (must NOT jump to 0.0033!)
+    assert sky_est < 0.001
+    assert float(np.sum(sub)) > 0.0
+
+
+def test_galaxy_splits_are_leak_free() -> None:
+    import pandas as pd
+    manifest = Path("data/processed/paired_manifest.csv")
+    if not manifest.exists():
+        return
+    n_expected = len(pd.read_csv(manifest))
+    splits = create_galaxy_splits(str(manifest), split_ratios=(0.75, 0.125, 0.125), seed=42)
+    tr, va, te = set(splits["train"]), set(splits["val"]), set(splits["test"])
+    assert len(tr & va) == 0
+    assert len(tr & te) == 0
+    assert len(va & te) == 0
+    assert len(tr) + len(va) + len(te) == n_expected

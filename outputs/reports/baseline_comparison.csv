@@ -1,0 +1,5 @@
+method,real_global_flux_err_pct,real_outskirt_flux_err_pct,real_re_sharpening_pct,real_peak_boost,real_fwd_lr_psnr_db,real_fwd_lr_ssim,wald_psnr_db,wald_ssim,wald_flux_err_pct,wald_re_err_pct
+Bicubic Upsampling,0.145,22.879,-1.76,0.79,23.56,0.5676,30.28,0.9069,0.277,59.86
+Richardson-Lucy (15 iter),0.275,6.332,22.52,2.43,25.63,0.638,35.56,0.949,0.484,5.57
+KINETIC (No-Guide Ablation),0.399,4.098,28.95,2.61,25.63,0.6341,35.55,0.9316,0.277,4.13
+KINETIC (SDSS-Guided),0.392,3.77,28.56,2.58,25.65,0.6336,35.45,0.9315,0.277,3.82

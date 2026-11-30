@@ -1,0 +1,51 @@
+{
+  "input_shape": [
+    1,
+    1,
+    100,
+    100
+  ],
+  "guardrail": {
+    "max_flux_drift_pct": 0.5,
+    "max_psnr_drift_db": 0.5
+  },
+  "pytorch_fp32": {
+    "size_mb": 4.94,
+    "mean_ms": 61.15,
+    "p95_ms": 87.77,
+    "fps": 16.35,
+    "mean_global_flux_err_pct": 0.3917,
+    "mean_outskirt_flux_err_pct": 3.7695,
+    "mean_forward_lr_psnr_db": 25.65,
+    "status": "baseline"
+  },
+  "onnx_fp32": {
+    "path": "/home/maverick/Self Study/AI+ML+DS+DL+NN/2_Projects/6_KINETIC/outputs/onnx/kinetic_net.onnx",
+    "size_mb": 5.0,
+    "mean_ms": 60.99,
+    "p95_ms": 86.47,
+    "fps": 16.4,
+    "max_abs_diff": 1.155e-07,
+    "mean_global_flux_err_pct": 0.3917,
+    "mean_outskirt_flux_err_pct": 3.7695,
+    "mean_forward_lr_psnr_db": 25.65,
+    "flux_drift_pct": 0.0,
+    "psnr_drift_db": 0.0,
+    "status": "ACCEPTED"
+  },
+  "onnx_int8": {
+    "path": "/home/maverick/Self Study/AI+ML+DS+DL+NN/2_Projects/6_KINETIC/outputs/onnx/kinetic_net_int8.onnx",
+    "size_mb": 1.53,
+    "mean_ms": 116.65,
+    "p95_ms": 142.7,
+    "fps": 8.57,
+    "max_abs_diff": 0.0001652,
+    "mean_global_flux_err_pct": 0.3919,
+    "mean_outskirt_flux_err_pct": 3.7699,
+    "mean_forward_lr_psnr_db": 25.66,
+    "flux_drift_pct": 0.0002,
+    "outskirt_flux_drift_pct": 0.0004,
+    "psnr_drift_db": 0.01,
+    "status": "ACCEPTED"
+  }
+}

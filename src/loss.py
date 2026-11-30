@@ -9,10 +9,10 @@ class KineticPhysicsLoss(nn.Module):
     def __init__(
         self,
         forward_op: DifferentiablePSFForwardOperator,
-        lambda_flux: float = 0.0,
-        lambda_tv: float = 0.005,
-        lambda_grad_leak: float = 0.02,
-        lambda_disk: float = 0.25,
+        lambda_flux: float = 0.25,
+        lambda_tv: float = 0.0005,
+        lambda_grad_leak: float = 0.002,
+        lambda_disk: float = 0.0,
         outskirt_weight: float = 1.5,
     ):
         super().__init__()
@@ -76,12 +76,38 @@ class KineticPhysicsLoss(nn.Module):
         rel_intensity = torch.clamp(fuv_lr_obs / norm_denom, min=0.0, max=1.0)
         spatial_weight = 1.0 + (self.outskirt_weight - 1.0) * (1.0 - rel_intensity)
 
-        loss_psf = (spatial_weight * torch.abs(fuv_lr_reproj - fuv_lr_obs) / norm_denom).mean()
+        diff = (fuv_lr_reproj - fuv_lr_obs) / norm_denom
+        # Forward-PSF pixel + directional structural gradient consistency on LR grid
+        dy_fwd = (fuv_lr_reproj[:, :, 1:, :] - fuv_lr_reproj[:, :, :-1, :]) / norm_denom
+        dy_obs = (fuv_lr_obs[:, :, 1:, :] - fuv_lr_obs[:, :, :-1, :]) / norm_denom
+        dx_fwd = (fuv_lr_reproj[:, :, :, 1:] - fuv_lr_reproj[:, :, :, :-1]) / norm_denom
+        dx_obs = (fuv_lr_obs[:, :, :, 1:] - fuv_lr_obs[:, :, :, :-1]) / norm_denom
+        loss_struct = torch.abs(dy_fwd - dy_obs).mean() + torch.abs(dx_fwd - dx_obs).mean()
 
-        # 2. Integrated photometric flux conservation on the common LR coarse grid
+        loss_psf = (
+            (spatial_weight * torch.abs(diff)).mean()
+            + 0.5 * torch.sqrt((spatial_weight * (diff ** 2)).mean() + 1e-8)
+            + 0.35 * loss_struct
+        )
+
+        # 2. Integrated global + outer-disk (4"-16" radial annulus) flux conservation on LR grid
+        obs_pos = torch.clamp(fuv_lr_obs, min=0.0)
         pred_sum = fuv_lr_reproj.sum(dim=(1, 2, 3))
-        obs_sum = torch.clamp(fuv_lr_obs, min=0.0).sum(dim=(1, 2, 3))
-        loss_flux = (torch.abs(pred_sum - obs_sum) / (obs_sum + 1e-8)).mean()
+        obs_sum = obs_pos.sum(dim=(1, 2, 3))
+        loss_flux_global = (torch.abs(pred_sum - obs_sum) / (obs_sum + 1e-8)).mean()
+
+        lr_h, lr_w = fuv_lr_obs.shape[-2], fuv_lr_obs.shape[-1]
+        cy, cx = (lr_h - 1) / 2.0, (lr_w - 1) / 2.0
+        yy = torch.arange(lr_h, device=fuv_lr_obs.device, dtype=fuv_lr_obs.dtype) - cy
+        xx = torch.arange(lr_w, device=fuv_lr_obs.device, dtype=fuv_lr_obs.dtype) - cx
+        gy, gx = torch.meshgrid(yy, xx, indexing="ij")
+        r_arcsec = torch.sqrt(gx**2 + gy**2) * (0.396 * self.forward_op.downsample_factor)
+        annulus_mask = ((r_arcsec > 4.0) & (r_arcsec <= 16.0)).view(1, 1, lr_h, lr_w)
+
+        pred_out = (torch.clamp(fuv_lr_reproj, min=0.0) * annulus_mask).sum(dim=(1, 2, 3))
+        obs_out = (obs_pos * annulus_mask).sum(dim=(1, 2, 3))
+        loss_flux_outskirt = (torch.abs(pred_out - obs_out) / (obs_out + 1e-6)).mean()
+        loss_flux = loss_flux_global + 1.5 * loss_flux_outskirt
 
         # 3. Edge-guided TV smoothness in empty sky background
         loss_tv = self._edge_aware_tv(fuv_hr_pred / norm_denom, sdr_hr_norm)

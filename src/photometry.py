@@ -54,30 +54,43 @@ def evaluate_galaxy_photometry(
     pred_total = float(np.sum(fuv_lr_forward))   # forward-model output on the same LR grid
     global_flux_err_pct = abs(pred_total - obs_total) / (abs(obs_total) + 1e-8) * 100.0
 
-    # Core-to-outskirt flux redistribution ratio (tracks removal of PSF wing smearing)
-    init_outskirt_frac = float(np.sum(fuv_hr_init[outskirt_mask])) / (float(np.sum(fuv_hr_init[total_mask])) + 1e-8)
-    pred_outskirt_frac = float(np.sum(fuv_hr_pred[outskirt_mask])) / (float(np.sum(fuv_hr_pred[total_mask])) + 1e-8)
+    # Outer-disk (annulus core_r < r <= outskirt_r_out) flux conservation on the common LR grid
+    lr_h, lr_w = fuv_lr_obs.shape
+    lr_scale = pixel_scale_arcsec * (h / lr_h)
+    r_map_lr = compute_radial_masks(lr_h, lr_w, lr_scale)
+    lr_outskirt_mask = (r_map_lr > core_r) & (r_map_lr <= outskirt_r_out)
+    obs_outskirt = float(np.sum(np.maximum(fuv_lr_obs[lr_outskirt_mask], 0.0)))
+    pred_outskirt = float(np.sum(np.maximum(fuv_lr_forward[lr_outskirt_mask], 0.0)))
+    outskirt_flux_err_pct = abs(pred_outskirt - obs_outskirt) / (abs(obs_outskirt) + 1e-8) * 100.0
 
-    # Effective half-light radius sharpening
+    # Core-to-outskirt flux redistribution ratio (tracks removal of PSF wing smearing)
+    init_outskirt_frac = float(np.sum(np.maximum(fuv_hr_init[outskirt_mask], 0.0))) / (
+        float(np.sum(np.maximum(fuv_hr_init[total_mask], 0.0))) + 1e-8
+    )
+    pred_outskirt_frac = float(np.sum(np.maximum(fuv_hr_pred[outskirt_mask], 0.0))) / (
+        float(np.sum(np.maximum(fuv_hr_pred[total_mask], 0.0))) + 1e-8
+    )
+
+    # Effective half-light radius sharpening & peak boost
     re_init = compute_half_light_radius_arcsec(fuv_hr_init, r_map, max_r=outskirt_r_out)
     re_pred = compute_half_light_radius_arcsec(fuv_hr_pred, r_map, max_r=outskirt_r_out)
     re_sharpening_pct = (re_init - re_pred) / (re_init + 1e-8) * 100.0
+    peak_boost = float(np.max(fuv_hr_pred)) / (float(np.max(np.maximum(fuv_hr_init, 0.0))) + 1e-8)
 
     # Forward-model consistency on native coarse grid (PSNR & SSIM)
     dr = max(float(np.max(fuv_lr_obs) - np.min(fuv_lr_obs)), 1e-6)
     lr_psnr = float(peak_signal_noise_ratio(fuv_lr_obs, fuv_lr_forward, data_range=dr))
-    # FIX (GAP-5): Guard win_size so it stays odd and strictly less than the smaller image dimension.
-    # The LR coarse grid is 25×25 (cutout=100//4), where default win_size=7 is safe, but if the
-    # grid shrinks further (e.g. during unit tests), structural_similarity would raise ValueError.
     min_dim = min(fuv_lr_obs.shape[-2], fuv_lr_obs.shape[-1])
     win_sz = min(7, min_dim - (0 if min_dim % 2 == 1 else 1))  # largest odd number ≤ min_dim
     lr_ssim = float(structural_similarity(fuv_lr_obs, fuv_lr_forward, data_range=dr, win_size=win_sz))
 
     return {
         "global_flux_err_pct": round(global_flux_err_pct, 4),
+        "outskirt_flux_err_pct": round(outskirt_flux_err_pct, 4),
         "re_init_arcsec": round(re_init, 3),
         "re_pred_arcsec": round(re_pred, 3),
         "re_sharpening_pct": round(re_sharpening_pct, 2),
+        "peak_boost": round(peak_boost, 2),
         "init_outskirt_flux_frac": round(init_outskirt_frac, 4),
         "pred_outskirt_flux_frac": round(pred_outskirt_frac, 4),
         "forward_lr_psnr_db": round(lr_psnr, 2),

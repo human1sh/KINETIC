@@ -8,22 +8,36 @@ from astropy.wcs import WCS
 from reproject import reproject_interp, reproject_exact
 
 
-def subtract_border_sky(image: np.ndarray, border_width: int = 8, sigma: float = 3.0) -> Tuple[np.ndarray, float, float]:
-    """Estimate and subtract local sky background from outer cutout border."""
-    clean = np.nan_to_num(image, nan=0.0, posinf=0.0, neginf=0.0).astype(np.float64)
+def subtract_border_sky(
+    image: np.ndarray,
+    border_width: int = 8,
+    sigma: float = 3.0,
+    photon_counting: bool = False,
+) -> Tuple[np.ndarray, float, float]:
+    """Estimate and subtract local sky background from outer cutout border.
+
+    For photon-counting UV detectors (GALEX FUV/NUV), empty sky pixels legitimately
+    record 0 photons in short exposures (100–350 s). Filtering out zero pixels biases
+    the sky estimate to ~1 photon/pixel (10×–36× too high) and drives sky-subtracted
+    frames deeply negative. When `photon_counting=True`, we therefore keep all finite
+    border pixels (including zeros) and use the sigma-clipped mean (the unbiased
+    estimator of the Poisson background rate).
+    """
+    raw = np.asarray(image, dtype=np.float64)
+    finite_mask = np.isfinite(raw)
+    clean = np.nan_to_num(raw, nan=0.0, posinf=0.0, neginf=0.0)
     h, w = clean.shape
     bw = max(2, min(border_width, h // 6, w // 6))
 
     border_mask = np.ones((h, w), dtype=bool)
     border_mask[bw : h - bw, bw : w - bw] = False
-    border_pixels = clean[border_mask]
+    valid_border = clean[border_mask & finite_mask]
+    if valid_border.size < 10:
+        valid_border = clean[border_mask]
 
-    nonzero_border = border_pixels[border_pixels != 0.0]
-    if nonzero_border.size < 20:
-        nonzero_border = border_pixels
-
-    _, median_sky, std_sky = sigma_clipped_stats(nonzero_border, sigma=sigma, maxiters=5)
-    return clean - float(median_sky), float(median_sky), float(std_sky)
+    mean_sky, median_sky, std_sky = sigma_clipped_stats(valid_border, sigma=sigma, maxiters=5)
+    sky_est = float(mean_sky) if photon_counting else float(median_sky)
+    return clean - sky_est, sky_est, float(std_sky)
 
 
 def build_common_target_wcs(ra_deg: float, dec_deg: float, size_px: int = 128, pixel_scale_arcsec: float = 0.396) -> WCS:
@@ -91,8 +105,12 @@ def align_and_preprocess_all(
         fuv_raw, fuv_wcs = load_2d_fits(row["fuv_path"])
         sdr_raw, sdr_wcs = load_2d_fits(row["sdr_path"])
 
-        fuv_sub, fuv_sky, fuv_std = subtract_border_sky(fuv_raw, border_width=6, sigma=sky_sigma)
-        sdr_sub, sdr_sky, sdr_std = subtract_border_sky(sdr_raw, border_width=16, sigma=sky_sigma)
+        fuv_sub, fuv_sky, fuv_std = subtract_border_sky(
+            fuv_raw, border_width=6, sigma=sky_sigma, photon_counting=True
+        )
+        sdr_sub, sdr_sky, sdr_std = subtract_border_sky(
+            sdr_raw, border_width=16, sigma=sky_sigma, photon_counting=False
+        )
 
         # Native-grid flux (computed before any reprojection distortion)
         native_fuv_flux = float(np.nansum(fuv_sub))

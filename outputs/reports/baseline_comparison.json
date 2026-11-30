@@ -1,0 +1,54 @@
+[
+  {
+    "method": "Bicubic Upsampling",
+    "real_global_flux_err_pct": 0.145,
+    "real_outskirt_flux_err_pct": 22.879,
+    "real_re_sharpening_pct": -1.76,
+    "real_peak_boost": 0.79,
+    "real_fwd_lr_psnr_db": 23.56,
+    "real_fwd_lr_ssim": 0.5676,
+    "wald_psnr_db": 30.28,
+    "wald_ssim": 0.9069,
+    "wald_flux_err_pct": 0.277,
+    "wald_re_err_pct": 59.86
+  },
+  {
+    "method": "Richardson-Lucy (15 iter)",
+    "real_global_flux_err_pct": 0.275,
+    "real_outskirt_flux_err_pct": 6.332,
+    "real_re_sharpening_pct": 22.52,
+    "real_peak_boost": 2.43,
+    "real_fwd_lr_psnr_db": 25.63,
+    "real_fwd_lr_ssim": 0.638,
+    "wald_psnr_db": 35.56,
+    "wald_ssim": 0.949,
+    "wald_flux_err_pct": 0.484,
+    "wald_re_err_pct": 5.57
+  },
+  {
+    "method": "KINETIC (No-Guide Ablation)",
+    "real_global_flux_err_pct": 0.399,
+    "real_outskirt_flux_err_pct": 4.098,
+    "real_re_sharpening_pct": 28.95,
+    "real_peak_boost": 2.61,
+    "real_fwd_lr_psnr_db": 25.63,
+    "real_fwd_lr_ssim": 0.6341,
+    "wald_psnr_db": 35.55,
+    "wald_ssim": 0.9316,
+    "wald_flux_err_pct": 0.277,
+    "wald_re_err_pct": 4.13
+  },
+  {
+    "method": "KINETIC (SDSS-Guided)",
+    "real_global_flux_err_pct": 0.392,
+    "real_outskirt_flux_err_pct": 3.77,
+    "real_re_sharpening_pct": 28.56,
+    "real_peak_boost": 2.58,
+    "real_fwd_lr_psnr_db": 25.65,
+    "real_fwd_lr_ssim": 0.6336,
+    "wald_psnr_db": 35.45,
+    "wald_ssim": 0.9315,
+    "wald_flux_err_pct": 0.277,
+    "wald_re_err_pct": 3.82
+  }
+]
