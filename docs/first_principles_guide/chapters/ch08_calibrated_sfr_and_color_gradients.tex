@@ -1,0 +1,156 @@
+\chapter{Calibrated AB Photometry, $\Sigma_{\text{SFR}}$, and Resolved Color-Gradient Discovery}
+\label{ch:sfr_color}
+
+\section{From Detector Flux to Physical AB Surface Brightness ($\mu_{\text{FUV}}, \mu_r$)}
+
+Restoring high-resolution pixel intensities is only scientifically useful if those intensities map quantitatively onto calibrated astrophysical units. In extragalactic astronomy, flux densities are expressed on the \textbf{Oke \& Gunn (1983) AB magnitude system}, where a monochromatic flux density $f_\nu$ (in $\text{erg}\,\text{s}^{-1}\,\text{cm}^{-2}\,\text{Hz}^{-1}$) corresponds to:
+\begin{equation}
+  m_{\text{AB}} = -2.5 \log_{10}\!\left(\frac{f_\nu}{3631\text{ Jy}}\right) = -2.5 \log_{10}(f_\nu) - 48.60,
+  \label{eq:ab_mag_def}
+\end{equation}
+with $1\text{ Jy} = 10^{-23}\text{ erg}\,\text{s}^{-1}\,\text{cm}^{-2}\,\text{Hz}^{-1}$.
+
+For an imaging detector whose calibrated pixel flux $I_{i,j}$ is converted to AB magnitude via a mission zeropoint $\text{ZP}$, the \textbf{AB surface brightness} $\mu$ (in $\text{mag}\,\text{arcsec}^{-2}$) on KINETIC's commensurate high-resolution grid ($\Delta\theta_{\text{HR}} = 0.396''/\text{px}$, pixel solid angle $\Omega_{\text{px}} = 0.396^2 = 0.156816\text{ arcsec}^2$) is:
+\begin{equation}
+  \mu(r) = \text{ZP} - 2.5 \log_{10}\!\left(\frac{I(r)}{\Omega_{\text{px}}}\right) = \text{ZP} - 2.5 \log_{10}\!\left(\frac{I(r)}{0.396^2}\right).
+  \label{eq:ab_sb_general}
+\end{equation}
+Substituting the official mission photometric calibrations for NASA GALEX FUV (Morrissey et al., 2007, where $I_{\text{FUV}}$ is in $\text{cps}/\text{px}_{\text{HR}}$ and $\text{ZP}_{\text{FUV}} = 18.82$) and SDSS $r$-band (nanomaggies per pixel, where $1\text{ nanomaggie} = 3.631\times 10^{-6}\text{ Jy}$ gives $\text{ZP}_r = 22.50$):
+\begin{align}
+  \mu_{\text{FUV}}(r) &= 18.82 - 2.5 \log_{10}\!\left(\frac{I_{\text{FUV}}(r)}{0.396^2}\right) \qquad [\text{mag}\,\text{arcsec}^{-2}], \label{eq:mu_fuv} \\
+  \mu_r(r) &= 22.50 - 2.5 \log_{10}\!\left(\frac{I_r(r)}{0.396^2}\right) \qquad [\text{mag}\,\text{arcsec}^{-2}]. \label{eq:mu_r}
+\end{align}
+Notice that smaller numerical values of $\mu$ indicate brighter emission, and a difference of $\Delta\mu = 2.5\text{ mag}\,\text{arcsec}^{-2}$ corresponds to an exact factor of $10$ in physical surface brightness.
+
+\section{First-Principles Derivation of $\log_{10}\Sigma_{\text{SFR, FUV}}$ (Kennicutt \& Evans, 2012)}
+
+A central physical triumph of calibrated FUV surface photometry is that $\mu_{\text{FUV}}(r)$ maps directly onto the \textbf{star-formation rate surface density} $\Sigma_{\text{SFR, FUV}}$ (in $M_\odot\,\text{yr}^{-1}\,\text{kpc}^{-2}$) \emph{independently of galaxy distance} (up to cosmological $(1+z)^4$ Tolman dimming)!
+
+\begin{derivebox}[First-Principles Derivation: Exact Conversion from $\mu_{\text{FUV}}$ to $\log_{10}\Sigma_{\text{SFR, FUV}}$]
+Consider an emitting patch of proper physical area $dA_{\text{phys}}$ at luminosity distance $D_L$ and angular-diameter distance $D_A = D_L / (1+z)^2$, subtending solid angle $d\Omega = dA_{\text{phys}} / D_A^2$ (in $\text{sr}$). Its observed specific intensity $I_\nu^{\text{obs}} = df_\nu / d\Omega$ relates to the rest-frame specific luminosity per unit physical area $\mathcal{L}_\nu = dL_\nu / dA_{\text{phys}}$ via:
+\begin{equation}
+  I_\nu^{\text{obs}} = \frac{dL_\nu / (4\pi D_L^2)}{dA_{\text{phys}} / D_A^2} \cdot (1+z)
+  = \frac{\mathcal{L}_\nu}{4\pi (1+z)^3}
+  \quad\text{(or } \frac{\mathcal{L}_\nu}{4\pi (1+z)^4} \text{ in bolometric/bandpass } \nu L_\nu \text{)}.
+\end{equation}
+Using the Kennicutt \& Evans (2012) Kroupa-IMF FUV star-formation rate calibration:
+\begin{equation}
+  \log_{10}\!\left(\frac{\text{SFR}_{\text{FUV}}}{M_\odot\,\text{yr}^{-1}}\right) = \log_{10}\!\left(\frac{\nu L_\nu(\text{FUV})}{\text{erg}\,\text{s}^{-1}}\right) - 43.35,
+  \label{eq:ke12_sfr}
+\end{equation}
+where $\nu_{\text{FUV}} = c / \lambda_{\text{eff}} = (2.9979\times 10^{18}\text{ \AA/s}) / (1528\text{ \AA}) = 1.9620\times 10^{15}\text{ Hz}$. Converting solid angle from $\text{arcsec}^2$ to $\text{sr}$ ($1\text{ rad} = 206{,}264.806'' \implies 1\text{ sr} = 4.2545\times 10^{10}\text{ arcsec}^2$) and $1\text{ kpc}^2 = (3.08568\times 10^{21}\text{ cm})^2 = 9.5214\times 10^{42}\text{ cm}^2$:
+\begin{align}
+  \frac{\nu_{\text{FUV}} \mathcal{L}_\nu}{\text{erg}\,\text{s}^{-1}\,\text{kpc}^{-2}}
+  &= 4\pi (1+z)^4 \cdot (9.5214\times 10^{42}\text{ cm}^2\,\text{kpc}^{-2}) \cdot (4.2545\times 10^{10}\text{ arcsec}^2\,\text{sr}^{-1}) \cdot \nu_{\text{FUV}} \cdot f_{\nu,0}\, 10^{-0.4\mu_{\text{FUV}}},
+\end{align}
+where $f_{\nu,0} = 3.631\times 10^{-20}\text{ erg}\,\text{s}^{-1}\,\text{cm}^{-2}\,\text{Hz}^{-1}$ is the AB zero-magnitude flux density. Evaluating the product of constants in $\log_{10}$:
+\begin{align}
+  \log_{10}(4\pi) + 42.9787 + 10.6288 + 15.2927 - 19.4400 - 43.35 &= \mathbf{7.2095}.
+\end{align}
+Folding the cosmological $(1+z)^4$ Tolman surface-brightness dimming factor ($4\log_{10}(1+z) = 0.4 \cdot 10\log_{10}(1+z)$) into $\mu_{\text{FUV}}$ yields the exact calibration:
+\begin{equation}
+  \log_{10}\!\left(\frac{\Sigma_{\text{SFR, FUV}}}{M_\odot\,\text{yr}^{-1}\,\text{kpc}^{-2}}\right)
+  = 7.2095 - 0.4\Bigl(\mu_{\text{FUV}} - 10\log_{10}(1+z)\Bigr).
+  \label{eq:sigma_sfr_exact}
+\end{equation}
+\end{derivebox}
+
+\begin{workedbox}[Worked KINETIC Calculation: Reading $\Sigma_{\text{SFR}}$ Directly Off Figure~\ref{fig:radial_profiles}]
+At $z \approx 0.03$ ($10\log_{10}(1.03) \approx 0.13\text{ mag}$):
+\begin{itemize}[leftmargin=1.4em]
+  \item A compact nuclear starburst core restored by KINETIC to $\mu_{\text{FUV}} = 21.0\text{ mag}\,\text{arcsec}^{-2}$ has $\log_{10}\Sigma_{\text{SFR}} = 7.2095 - 0.4(20.87) = -1.14$, i.e., $\Sigma_{\text{SFR}} \approx 0.072\, M_\odot\,\text{yr}^{-1}\,\text{kpc}^{-2}$ (classic merger-triggered starburst intensity).
+  \item An extended outer disk at $r = 10''$ with $\mu_{\text{FUV}} = 26.0\text{ mag}\,\text{arcsec}^{-2}$ has $\log_{10}\Sigma_{\text{SFR}} = 7.2095 - 0.4(25.87) = -3.14$, i.e., $\Sigma_{\text{SFR}} \approx 7.2\times 10^{-4}\, M_\odot\,\text{yr}^{-1}\,\text{kpc}^{-2}$.
+\end{itemize}
+Because $0.4\Delta\mu = \Delta\log_{10}\Sigma_{\text{SFR}}$, conserving integrated flux to $0.366\%$ ($\Delta\mu < 0.004\text{ mag}$) guarantees $< 0.4\%$ systematic error in integrated SFR!
+\end{workedbox}
+
+\begin{figure}[H]
+  \centering
+  \includegraphics[width=0.96\textwidth]{../../outputs/figures/03_radial_surface_brightness_profiles.png}
+  \caption{Calibrated AB radial surface-brightness profiles $\mu_{\text{FUV}}(r)$ with shaded $\pm 1\sigma$ $D_4$ uncertainty bands across stratified unseen test galaxies, alongside native GALEX FUV ($4.2''$), forward-reprojected $\mathcal{A}(\hat{x})$, and SDSS $r$-band ($\mu_r$). Note how KINETIC preserves extended FUV outer disks (e.g., Test Gal \#4, \#13, \#18, \#23) even where SDSS $r$-band drops an order of magnitude lower---confirming true FUV morphology preservation rather than optical overwriting.}
+  \label{fig:radial_profiles}
+\end{figure}
+
+\section{Three Normalized UV-vs.-Optical Radial Diagnostics}
+
+To separate genuine star-formation gradients from overall galaxy luminosity scaling across all $24$ unseen test galaxies, \texttt{compute\_uv\_optical\_radial\_diagnostics} (\texttt{src/photometry.py}) computes three complementary radial diagnostics in concentric annuli $r_k \in [0'', 16'']$:
+
+\begin{enumerate}[leftmargin=1.4em]
+  \item \textbf{Calibrated Radial Color Profile $(\text{FUV} - r)(r)$:}
+  \begin{equation}
+    (\text{FUV} - r)(r) = \mu_{\text{FUV}}(r) - \mu_r(r) = (18.82 - 22.50) - 2.5 \log_{10}\!\left(\frac{I_{\text{FUV}}(r)}{I_r(r)}\right).
+    \label{eq:fuv_minus_r}
+  \end{equation}
+  In extragalactic bimodality (Wyder et al., 2007), $(\text{FUV}-r) < 3$ defines the actively star-forming \textbf{Blue Cloud}, $3 \le (\text{FUV}-r) \le 5$ defines the transitional \textbf{Green Valley}, and $(\text{FUV}-r) > 5$ defines the quenched \textbf{Red Sequence}.
+  \item \textbf{Normalized UV-to-Optical Excess ($\mathcal{R}_{\text{UV/opt}}(r)$, Specific SFR Proxy):}
+  \begin{equation}
+    \mathcal{R}_{\text{UV/opt}}(r) = \frac{I_{\text{FUV}}(r) / I_r(r)}{\left(\sum_{\text{gal}} I_{\text{FUV}}\right) / \left(\sum_{\text{gal}} I_r\right)}.
+    \label{eq:r_uv_opt}
+  \end{equation}
+  Because the global FUV-to-$r$ flux ratio divides out, $\mathcal{R}_{\text{UV/opt}}(r) > 1$ directly identifies annuli where specific star-formation rate ($\text{sSFR} \propto \text{SFR}/M_*$) exceeds the galaxy's global average, while $\mathcal{R}_{\text{UV/opt}}(r) < 1$ identifies older, stellar-mass-dominated regions.
+  \item \textbf{Fractional Light Excess ($\Delta f(r)$):}
+  Let $f_{\text{FUV}}(r) = F_{\text{FUV}}(r) / \sum F_{\text{FUV}}$ and $f_r(r) = F_r(r) / \sum F_r$ be the fraction of total galaxy flux residing in radial annulus $r$. Their difference:
+  \begin{equation}
+    \Delta f(r) = f_{\text{FUV}}(r) - f_r(r), \qquad \sum_r \Delta f(r) = 0,
+    \label{eq:delta_f}
+  \end{equation}
+  pinpoints exactly which radial annuli carry a net excess ($\Delta f > 0$) or deficit ($\Delta f < 0$) of recent star formation relative to underlying stellar mass.
+\end{enumerate}
+
+\begin{theorem}[Flat-Color Invariance of UV-vs.-Optical Diagnostics]
+\label{thm:flat_color}
+Suppose a galaxy has a spatially uniform stellar population such that $I_{\text{FUV}}(i,j) = c \cdot I_r(i,j)$ for some constant $c > 0$ at every pixel. Then for every radial annulus $r$:
+\begin{equation}
+  (\text{FUV} - r)(r) = \text{const} = -3.68 - 2.5\log_{10} c, \qquad
+  \mathcal{R}_{\text{UV/opt}}(r) \equiv 1, \qquad
+  \Delta f(r) \equiv 0.
+\end{equation}
+\end{theorem}
+The full proof is given in Appendix~\ref{app:proofs} (Proof A.7), and this exact physical invariant is verified automatically in our CI test suite via \texttt{test\_uv\_optical\_radial\_diagnostics\_flat\_color\_invariance} ($6/6$ \texttt{pytest} passing).
+
+\section{Population-Level Discovery: Eliminating the $-1.0\text{ mag}$ PSF-Mismatch Color-Gradient Bias}
+
+Define the radial color gradient between the outer disk ($4'' < r \le 12''$) and the central core ($r \le 3''$):
+\begin{equation}
+  \Delta(\text{FUV} - r)_{\text{out}-\text{core}} = (\text{FUV} - r)_{\text{outskirt}} - (\text{FUV} - r)_{\text{core}}.
+  \label{eq:color_gradient_def}
+\end{equation}
+Physically:
+\begin{itemize}[leftmargin=1.4em]
+  \item $\Delta(\text{FUV}-r)_{\text{out}-\text{core}} > 0$ (bluer core than outskirts): \textbf{Central Starburst} (e.g., merger-induced gas inflow triggering nuclear star formation).
+  \item $\Delta(\text{FUV}-r)_{\text{out}-\text{core}} < 0$ (redder core than outskirts): \textbf{Inside-Out Quenching / Outer Star-Forming Disk} (an older central bulge surrounded by a star-forming spiral disk).
+\end{itemize}
+
+When we evaluate $\Delta(\text{FUV}-r)_{\text{out}-\text{core}}$ across all $24$ unseen test galaxies (\texttt{outputs/reports/uv\_optical\_radial\_diagnostics.csv}), a striking methodological discovery emerges:
+
+\begin{pitfallbox}[The $-1.0\text{ mag}$ PSF-Mismatch Color-Gradient Inversion]
+Comparing raw $4.2''$ GALEX FUV directly against $1.3''$ SDSS $r$-band creates a severe, systematic \textbf{negative color-gradient bias}:
+\begin{itemize}[leftmargin=1.4em]
+  \item Because the $4.2''$ GALEX Moffat PSF smears central FUV photons outward into the $4''$--$12''$ annulus while the $1.3''$ SDSS $r$-band keeps optical light tightly concentrated in the $r \le 3''$ core, raw cross-band ratios artificially make \emph{every} galaxy core look falsely red ($\mu_{\text{FUV}}^{\text{core}}$ biased faint) and its outskirts look falsely blue ($\mu_{\text{FUV}}^{\text{out}}$ biased bright)!
+  \item Across all $24$ unseen test galaxies, raw unmatched photometry yields a population median gradient of \textbf{$-1.01\text{ mag}$}, misclassifying $23/24$ galaxies as inside-out quenched and detecting only \textbf{$1/24$ ($4\%$)} as central starbursts!
+  \item After \textbf{KINETIC Tri-Band upward resolution matching}, the artificial $-1.0\text{ mag}$ offset disappears completely (\textbf{median $= -0.01\text{ mag}$}), recovering \textbf{$11/24$ ($46\%$)} genuine central starbursts ($\Delta > 0$, up to $+2.80\text{ mag}$ in Test Gal \#5) while faithfully preserving \textbf{$13/24$ ($54\%$)} genuine inside-out quenching / outer star-forming disks ($\Delta < 0$, down to $-1.88\text{ mag}$ in Test Gal \#17)!
+\end{itemize}
+\end{pitfallbox}
+
+\begin{figure}[H]
+  \centering
+  \includegraphics[width=0.95\textwidth]{../../outputs/figures/07_population_color_gradient_summary.png}
+  \caption{Population-level color-gradient discovery across all $24$ unseen test galaxies. Raw $4.2''$ GALEX PSF smearing biases $\Delta(\text{FUV}-r)_{\text{out}-\text{core}}$ systematically negative (median $-1.01\text{ mag}$, only $1/24$ central starbursts). KINETIC upward resolution matching removes the $-1.0\text{ mag}$ bias (median $-0.01\text{ mag}$), recovering $11/24$ ($46\%$) genuine central starbursts ($\Delta > 0$) while preserving $13/24$ ($54\%$) inside-out quenching / outer star-forming disks ($\Delta < 0$).}
+  \label{fig:pop_color_summary}
+\end{figure}
+
+\begin{figure}[H]
+  \centering
+  \includegraphics[width=0.98\textwidth]{../../outputs/figures/06_radial_color_and_uv_excess_profiles.png}
+  \caption{Complete resolution-matched UV-vs.-optical radial diagnostics---$(\text{FUV}-r)(r)$, normalized sSFR proxy $\mathcal{R}_{\text{UV/opt}}(r)$, and fractional light excess $\Delta f(r)$---across all $24$ unseen test galaxies.}
+  \label{fig:all24_color_excess}
+\end{figure}
+
+\begin{astrobox}[Exact Earth Observation Analogue: PSF-Mismatch Bias in NDVI, NDWI \& Thermal Gradients]
+The $-1.0\text{ mag}$ PSF-mismatch inversion discovered here has a direct, high-impact twin in operational Earth Observation:
+\begin{itemize}[leftmargin=1.4em]
+  \item \textbf{Urban Heat Island (UHI) Thermal Gradients:} Pairing coarse $100\text{ m}$ Landsat TIRS or $1\text{ km}$ MODIS thermal bands with $10\text{ m}$ Sentinel-2 VNIR without upward PSF deconvolution smears peak rooftop/industrial heat outward, artificially flattening or inverting core-to-suburb thermal-anomaly gradients.
+  \item \textbf{Cross-Resolution Spectral Indices (NDVI / NDWI / NBR):} Computing band ratios across mismatched spatial resolutions (e.g., $20\text{ m}$ Sentinel-2 Red-Edge/SWIR against $10\text{ m}$ Red/NIR) induces systematic halo biases at agricultural parcel borders, riverbanks, and wildfire burn scars---the exact spatial-ratio equivalent of our $(\text{FUV}-r)(r)$ PSF bias.
+  \item \textbf{Why Upward Resolution Matching Beats Downward Blurring:} Classical PSF homogenization blurs crisp $10\text{ m}$ VNIR down to $100\text{ m}$ TIR (destroying parcel-level boundaries, just as blurring SDSS down to $4.2''$ destroys $r < 2\text{ kpc}$ nuclear starbursts). Physics-unrolled, flux-conserving upward restoration recovers true fine-scale spectral gradients without sacrificing radiometric integrity.
+\end{itemize}
+\end{astrobox}

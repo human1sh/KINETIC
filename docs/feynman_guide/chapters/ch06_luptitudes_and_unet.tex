@@ -48,24 +48,37 @@ Suppose a galaxy has a bright core $x_{\text{core}} = 1.00$ and a faint spiral a
 The core-to-arm ratio just dropped from \textbf{100:1} down to a comfortable \textbf{18.5:1}! Now the neural network's convolutional filters can ``see'' the faint outer arm clearly alongside the core, and when we apply $0.05 \sinh(0.199) = 0.0100$ and $0.05 \sinh(3.69) = 1.000$, we recover the exact physical flux!
 \end{toybox}
 
-\section{Inside the Dual-Branch U-Net: Sobel Edges \& SPADE Modulation}
+\section{Inside the Tri-Band Dual-Branch U-Net: Why SDSS $r$-Band Alone Is Not Enough!}
 
-Now comes a subtle astrophysics design question: \emph{How should we feed the sharp $1.3''$ SDSS $r$-band image into the UV network without accidentally copying optical light into the ultraviolet?}
+Now comes the deepest astrophysical insight of KINETIC's architecture: \emph{How should we guide a Far-UV deconvolution using sharp optical light without copying old, dead stars into the ultraviolet?}
 
-Remember: some galaxies (like old red ellipticals, or dust-choked bulges) are blazingly bright in SDSS $r$-band optical light, yet completely dark in GALEX FUV! If you naively concatenate \texttt{[FUV, SDR]} into a single U-Net input, the network can easily cheat by copying optical bulge brightness straight into the UV output (\textbf{optical-to-UV flux leakage}).
+Pause and think like an astrophysicist:
+\begin{itemize}[leftmargin=1.5em]
+  \item \textbf{SDSS $r$-band ($\lambda \approx 623\text{ nm}$, $1.3''$ PSF)} traces \textbf{old stellar mass and red bulges}---stars that are $5$--$10$ billion years old!
+  \item \textbf{GALEX FUV ($\lambda \approx 154\text{ nm}$, $4.2''$ PSF)} traces \textbf{young, massive O/B stars ($< 100\text{ Myr}$ old)}---active star formation!
+\end{itemize}
+Copying sharp SDSS $r$-band structure blindly into FUV would be \textbf{astrophysically wrong}: a quenched red elliptical bulge or a dust-choked bar can blaze brilliantly in SDSS $r$-band while emitting almost \emph{zero} Far-UV photons! Indeed, in our 5-way ablation (Chapter~9), conditioning on SDSS $r$-band \emph{alone} actually pushed Wald $R_e$ structural error \emph{up} from $6.41\%$ (No-Guide) to $8.28\%$ because the network had no UV-native signal telling it which sharp optical edges were actually UV-active!
 
-KINETIC solves this with a \textbf{Dual-Branch Architecture} (\texttt{src/model.py}, $\sim 1.1\text{M}$ parameters, \texttt{base\_ch = 32}):
+\begin{astrobox}[Astrophysics Link: GALEX NUV as a High-SNR UV-Activity Filter!]
+How do we solve this cross-wavelength mismatch cleanly? We bring in the missing middle bridge of NASA's GALEX telescope: \textbf{GALEX Near-UV (NUV, $\lambda = 1771$--$2831\,\text{\AA}$, $5.3''$ PSF)}!
+\begin{itemize}[leftmargin=1.5em]
+  \item GALEX NUV sits right next to FUV in wavelength, tracing young-to-intermediate stellar populations with much higher signal-to-noise (median \texttt{EXPTIME} $= 302.0\text{ s}$, up to $38{,}545.7\text{ s}$ across our 193 galaxies).
+  \item Even though NUV is slightly blurrier than FUV ($5.3''$ vs.\ $4.2''$), it acts as a \textbf{UV-activity filter}: wherever NUV glows, the sharp SDSS $r$-band spiral arms and knots are genuinely UV-active; wherever SDSS is bright but NUV is dark, the model immediately recognizes a \textbf{red-and-dead bulge} and refuses to leak optical structure into FUV!
+\end{itemize}
+\end{astrobox}
+
+KINETIC implements this as a \textbf{Tri-Band Dual-Branch Architecture} (\texttt{src/model.py}, $\sim 1.1\text{M}$ parameters, \texttt{base\_ch = 32}):
 \begin{enumerate}[leftmargin=1.5em]
-  \item \textbf{Optical Guide Branch (\texttt{guide\_enc1..3}):} Takes the arcsinh-stretched SDSS $r$-band plus its explicit horizontal and vertical \textbf{Sobel spatial gradients} $[I_r,\ \partial_x I_r,\ \partial_y I_r]$ (3 channels). This tells the guide branch \emph{where the structural edges, spiral arms, and tidal ridges live}.
-  \item \textbf{UV Photometric Branch (\texttt{uv\_enc1..3}):} Processes the Luptitude-stretched UV map through 3 encoder scales ($32 \rightarrow 64 \rightarrow 128$ channels) using \texttt{Conv2d} + \texttt{GroupNorm} + \texttt{SiLU} (GroupNorm is chosen instead of BatchNorm because small scientific batch sizes of $8$ make BatchNorm statistics noisy!).
-  \item \textbf{Bounded SPADE Modulation (\texttt{OpticalSpatialModulator}):} At all three spatial scales, the optical branch never adds raw optical pixels to the UV image. Instead, it predicts bounded spatial scale and shift maps $(\gamma, \beta)$:
+  \item \textbf{Tri-Band Guide Branch (\texttt{guide\_enc1..3}):} Takes a \textbf{4-channel structural+activity guide} $[\texttt{sdr\_norm},\ \partial_x I_r,\ \partial_y I_r,\ \texttt{nuv\_norm}]$. The first three channels (SDSS $r$-band + explicit horizontal/vertical Sobel spatial gradients) pinpoint \emph{where} the $1.3''$ spiral arms, rings, and tidal ridges live; the fourth channel (\texttt{nuv\_norm}) gates \emph{which} of those optical features are genuinely UV-active!
+  \item \textbf{UV Photometric Branch (\texttt{uv\_enc1..3}):} Processes the Luptitude-stretched FUV map through 3 encoder scales ($32 \rightarrow 64 \rightarrow 128$ channels) using \texttt{Conv2d} + \texttt{GroupNorm} + \texttt{SiLU} (GroupNorm is chosen instead of BatchNorm because small scientific batch sizes of $8$ make BatchNorm statistics noisy!).
+  \item \textbf{Bounded SPADE Modulation (\texttt{OpticalSpatialModulator}):} At all three spatial scales, the guide branch never adds raw optical or NUV pixels directly to the FUV flux. Instead, it predicts bounded spatial scale and shift maps $(\gamma, \beta)$:
   \[
     \gamma = 1.0 + 0.5\tanh\!\big(W_\gamma g\big) \in [0.5,\ 1.5], \qquad \beta = 0.25\tanh\!\big(W_\beta g\big) \in [-0.25,\ +0.25],
   \]
   \[
     \text{UV}_{\text{mod}} = \text{UV}_{\text{feat}} \odot \gamma + \beta.
   \]
-  Because $\gamma$ is centered at $1.0$ and tightly bounded, the optical guide acts like a \textbf{gentle structural stencil}---sharpening UV edges where real galaxy arms exist, while physically unable to blast fake UV light into an empty, quenched red bulge!
+  Because $\gamma$ is centered at $1.0$, tightly bounded, and conditioned on \emph{both} SDSS edges and NUV activity, the SPADE modulator acts like a \textbf{smart UV-gated stencil}---sharpening FUV edges along genuine star-forming arms while physically unable to blast fake UV light into a quenched red bulge!
 \end{enumerate}
 
 \begin{figure}[H]
@@ -76,8 +89,8 @@ KINETIC solves this with a \textbf{Dual-Branch Architecture} (\texttt{src/model.
   mbox/.style={draw=ToyGreen,fill=ToyBg,rounded corners=3pt,minimum height=0.65cm,minimum width=1.8cm,font=\scriptsize\bfseries,align=center},
   arr/.style={-{Stealth[length=2.2mm]},thick,PrimaryNavy}
 ]
-  % Optical branch (top)
-  \node[gbox] (sdr) at (0,3.0) {SDSS $r$-band\\$[I_r, \partial_x I_r, \partial_y I_r]$};
+  % Tri-Band guide branch (top)
+  \node[gbox] (sdr) at (0,3.0) {4-Ch Tri-Band Guide\\$[I_r, \partial_x I_r, \partial_y I_r, I_{\text{NUV}}]$};
   \node[gbox] (ge1) at (3.2,3.0) {\texttt{guide\_enc1}\\(32 ch)};
   \node[gbox] (ge2) at (6.4,3.0) {\texttt{guide\_enc2}\\(64 ch, $\downarrow 2$)};
   \node[gbox] (ge3) at (9.6,3.0) {\texttt{guide\_enc3}\\(128 ch, $\downarrow 4$)};
@@ -120,7 +133,7 @@ KINETIC solves this with a \textbf{Dual-Branch Architecture} (\texttt{src/model.
   \draw[arr,AccentTeal] (d2) -- (d1);
   \draw[arr,AccentTeal] (d1) -- (out);
 \end{tikzpicture}
-\caption{Stage~2 of \texttt{KineticNet}: Dual-Branch Luptitude U-Net with Sobel edge extraction and bounded SPADE spatial modulation. The final $1\times 1$ convolution (\texttt{out\_conv}) is zero-initialized so the network starts training at exact $\Delta u = 0$ (the pure 12-step Richardson--Lucy physics solution).}
+\caption{Stage~2 of Tri-Band \texttt{KineticNet}: Dual-Branch Luptitude U-Net with a 4-channel \texttt{[sdr\_norm, dx, dy, nuv\_norm]} guide and bounded SPADE spatial modulation. High-SNR GALEX NUV tells the SPADE gates which $1.3''$ SDSS optical structures are genuinely UV-active. The final $1\times 1$ convolution (\texttt{out\_conv}) is zero-initialized so training starts at exact $\Delta u = 0$ (the pure 12-step Richardson--Lucy physics solution).}
 \label{fig:ch06_spade_unet}
 \end{figure}
 

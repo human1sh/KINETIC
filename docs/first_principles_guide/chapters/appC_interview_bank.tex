@@ -1,7 +1,7 @@
 \chapter{Technical Interview Question Bank (GeoAI, EO \& SciML Roles)}
 \label{app:interview}
 
-This appendix compiles $20$ high-signal technical interview questions and crisp, quantitative answers tailored for research and engineering roles at \textbf{TCS Research (TRDDC GeoAI / EDIS)}, \textbf{Pixxel}, \textbf{GalaxEye}, and broader Scientific Machine Learning (SciML) teams.
+This appendix compiles $22$ high-signal technical interview questions and crisp, quantitative answers tailored for research and engineering roles at \textbf{TCS Research (TRDDC GeoAI / EDIS)}, \textbf{Pixxel}, \textbf{GalaxEye}, and broader Scientific Machine Learning (SciML) teams.
 
 \section*{Part I: Sensor Physics, Radiometry \& Preprocessing}
 
@@ -53,40 +53,48 @@ This appendix compiles $20$ high-signal technical interview questions and crisp,
 \\
 \textbf{A11.} For $\hat{x} = (F_{\text{target}}/S)\tilde{x}$ where $S = \sum \tilde{x}$, $\frac{\partial \mathcal{L}}{\partial \tilde{x}_{m,n}} = \frac{F_{\text{target}}}{S}(g_{m,n} - \bar{g}_{\tilde{x}})$ where $\bar{g}_{\tilde{x}} = \frac{\sum g_{i,j}\tilde{x}_{i,j}}{S}$. Every gradient step is projected onto the zero-sum tangent space of flux-conserving redistributions: increasing core flux automatically pulls equal flux from PSF wings.
 
-\textbf{Q12. Why did you add directional finite-difference gradient consistency ($\partial_x, \partial_y$) in v5?}
+\textbf{Q12. Why did you add both directional finite-difference gradient consistency ($\partial_x, \partial_y$) and the Generalized Poisson KL / Bregman forward loss ($\lambda_{\text{poisson}} = 0.25$)?}
 \\
-\textbf{A12.} Pure pixelwise $L_1 + L_2$ forward loss allows subtle radial phase blurring on the $25\times 25$ LR grid. Adding $0.35\,\mathcal{L}_{\text{struct}}$ penalized directional slope mismatches on $\mathcal{A}(\hat{x})$, driving Real Forward PSNR to $25.65\text{ dB}$ (beating RL's $25.63\text{ dB}$) and halving Wald $R_e$ structural error from $7.91\%$ (v4) to $3.82\%$ (v5).
+\textbf{A12.} Pure pixelwise $L_1 + L_2$ forward loss assumes homoscedastic Gaussian noise and allows subtle radial phase blurring on the $25\times 25$ LR grid. Adding $0.35\,\mathcal{L}_{\text{struct}}$ penalizes directional slope mismatches, while the scale-normalized Bregman Poisson KL divergence $D_{\text{KL}}(y_{\text{obs}} \,\|\, \hat{y}) = (\hat{y} - y_{\text{obs}}) - y_{\text{obs}}\ln\frac{\hat{y}+\varepsilon}{y_{\text{obs}}+\varepsilon} \ge 0$ locally approximates $\frac{(\hat{y}-y_{\text{obs}})^2}{2y_{\text{obs}}}$, imposing exact $1/y$ Poisson Fisher-information weighting that prevents bright starburst cores from drowning out low-count outer disks.
 
 \textbf{Q13. Why does $\mathcal{L}_{\text{flux}}$ explicitly constrain the $4''$--$16''$ radial annulus with weight $1.5$ in addition to global flux?}
 \\
-\textbf{A13.} Global flux conservation alone permits an unphysical shortcut: eroding diffuse $4''$--$16''$ outer-disk flux and dumping it into the $r < 4''$ core to artificially boost sharpness (as seen in v1). Explicitly conserving the $4''$--$16''$ annular flux (safely inside the $19.8''$ half-FOV) ensures core sharpening comes strictly from deconvolving PSF wings, reducing Outskirt FE to $3.770\%$ (vs.\ $6.332\%$ for RL and $22.879\%$ for Bicubic).
+\textbf{A13.} Global flux conservation alone permits an unphysical shortcut: eroding diffuse $4''$--$16''$ outer-disk flux and dumping it into the $r < 4''$ core to artificially boost sharpness (as seen in v1). Explicitly conserving the $4''$--$16''$ annular flux (safely inside the $19.8''$ half-FOV) ensures core sharpening comes strictly from deconvolving PSF wings, reducing Outskirt FE to $4.866\%$ (vs.\ $6.332\%$ for RL and $22.879\%$ for Bicubic).
 
-\section*{Part IV: Evaluation, Ablations \& Edge Deployment}
+\section*{Part IV: Tri-Band Conditioning, $D_4$ Uncertainty, Color-Gradient Discovery \& Deployment}
 
-\textbf{Q14. Why does classical Richardson--Lucy slightly edge out KINETIC on synthetic Wald PSNR ($35.56$ vs.\ $35.45\text{ dB}$), and why is KINETIC still superior?}
+\textbf{Q14. Why does adding low-resolution ($5.3''$) GALEX NUV dramatically improve $1.3''$ FUV restoration over \texttt{SDSS-Only}?}
 \\
-\textbf{A14.} Honest benchmarking matters: Wald synthesis uses the exact noise-free Moffat PSF, which is the idealized regime where unregularized ML-EM (RL) is asymptotically optimal in MSE. However, even on Wald ground truth, KINETIC achieves \textbf{$1.75\times$ lower flux error} ($0.277\%$ vs.\ $0.484\%$) and \textbf{$1.46\times$ lower $R_e$ structural error} ($3.82\%$ vs.\ $5.57\%$). On real noisy GALEX data, KINETIC beats RL in Real Forward PSNR ($25.65$ vs.\ $25.63\text{ dB}$) and cuts Outskirt FE by $1.7\times$ ($3.770\%$ vs.\ $6.332\%$).
+\textbf{A14.} SDSS $r$-band ($6231\text{ \AA}$) traces old stellar mass concentrated in central bulges, creating a bulge-vs.-starburst ambiguity that inflated \texttt{SDSS-Only} Wald $R_e$ structural error to $8.28\%$. GALEX NUV ($1771$--$2831\text{ \AA}$, median $302.0\text{ s}$) has higher SNR than FUV and shares the same $100$--$300\text{ Myr}$ UV star-formation support. Putting \texttt{[sdr\_norm, $\partial_x$, $\partial_y$, nuv\_norm]} into the 4-channel SPADE guide lets SDSS localize $1.3''$ edges while NUV gates which structures are genuinely UV-active---cutting Wald $R_e$ error by \textbf{$1.67\times$} ($8.28\% \to 4.96\%$, beating RL's $5.57\%$) and achieving the best Wald GT PSNR ($36.17\text{ dB}$ vs.\ RL's $35.56\text{ dB}$).
 
-\textbf{Q15. How did you prove that the SDSS $r$-band optical guide actually helps rather than just adding parameters?}
+\textbf{Q15. How did you prove that Tri-Band guidance genuinely outperforms both classical baselines and ablated neural variants?}
 \\
-\textbf{A15.} By running a controlled zero-guide ablation (\texttt{KINETIC No-Guide}) on the identical 24-galaxy test set. Adding $1.3''$ SDSS SPADE guidance improves Global FE ($0.399\% \to 0.392\%$), Outskirt FE ($4.098\% \to 3.770\%$), Real Fwd PSNR ($25.63 \to 25.65\text{ dB}$), and Wald $R_e$ structural error ($4.13\% \to 3.82\%$).
+\textbf{A15.} By running a 5-way apples-to-apples benchmark across all $24$ unseen test galaxies: Bicubic, Richardson--Lucy (15 iter), KINETIC (No-Guide), KINETIC (SDSS-Only), and KINETIC (SDSS+NUV Tri-Band). Tri-Band KINETIC achieves the best Global FE among neural variants ($0.366\%$, $24/24 < 1.16\%$), best Wald GT PSNR ($36.17\text{ dB}$, $+5.89\text{ dB}$ vs.\ Bicubic and $+0.61\text{ dB}$ vs.\ RL), best Wald Flux Error ($0.277\%$ vs.\ RL's $0.484\%$), and best Wald $R_e$ error ($4.96\%$ vs.\ RL's $5.57\%$ and SDSS-Only's $8.28\%$).
 
-\textbf{Q16. Why use $D_4$ dihedral augmentation instead of arbitrary continuous rotations?}
+\textbf{Q16. How does KINETIC compute pixel-wise uncertainty without Monte Carlo Dropout, and does it preserve flux conservation?}
 \\
-\textbf{A16.} Arbitrary rotations require bilinear/bicubic interpolation, which introduces an extra smoothing kernel that violates the exact $4.2''$ Moffat PSF model and drifts integrated flux. $D_4$ (4 rotations $\times$ 2 flips) is an exact pixel permutation that strictly commutes with the radially symmetric Moffat PSF and $D_4$ sum pooling while conserving flux to machine precision.
+\textbf{A16.} Via exact 8-fold dihedral equivariance (\texttt{predict\_with\_d4\_uncertainty}): we evaluate $f_\theta$ on all $8$ exact pixel permutations $g \in D_4$, invert each output $\hat{I}_g = g^{-1}(f_\theta(g\cdot x))$, and compute the orbit mean $\bar{I}$ and variance $\sigma_{D_4}^2$. Because every $g \in D_4$ is an exact permutation and Stage 3 enforces $\hat{I}_g \ge 0$ and $\sum \hat{I}_g = F_{\text{target}}$, $\bar{I}$ strictly preserves non-negativity and global flux conservation (Proof A.6), yielding calibrated mean relative $\pm 1\sigma$ uncertainty of $5.27\%$ (range $2.47\%$--$7.21\%$) across all $24$ unseen galaxies.
 
-\textbf{Q17. How did you prevent data leakage when scaling from $48$ to $193$ galaxies?}
+\textbf{Q17. What was your population-level astrophysical discovery on $(\text{FUV}-r)$ radial color gradients, and what is its exact EO analogue?}
 \\
-\textbf{A17.} We partitioned strictly at the galaxy level---never patch level---stratified uniformly across catalog stellar mass (\texttt{log\_mass}) into $145$ train / $24$ val / $24$ test with $0$ overlap, verified automatically by \texttt{test\_galaxy\_splits\_are\_leak\_free} in \texttt{pytest}.
+\textbf{A17.} Computing $(\text{FUV}-r)(r)$ across raw $4.2''$ GALEX FUV and $1.3''$ SDSS $r$-band induces a systematic $-1.0\text{ mag}$ negative gradient bias (median $-1.01\text{ mag}$), because GALEX blur smears core UV light outward---misclassifying $23/24$ galaxies as inside-out quenched and detecting only $1/24$ ($4\%$) as central starbursts. After KINETIC upward resolution matching (median $-0.01\text{ mag}$), \textbf{$11/24$ ($46\%$)} are recovered as genuine central starbursts ($\Delta(\text{out}-\text{core}) > 0$) while \textbf{$13/24$ ($54\%$)} remain inside-out quenching / outer star-forming disks ($\Delta < 0$). In EO, the exact same PSF-mismatch bias corrupts cross-resolution NDVI, NDWI, and urban heat-island thermal-anomaly gradients whenever coarse TIR/SWIR is ratioed against crisp VNIR without upward PSF restoration.
 
-\textbf{Q18. Why did you replace \texttt{torch.asinh} and \texttt{torch.sinh} with \texttt{log}/\texttt{sqrt}/\texttt{exp} for ONNX export, and is it numerically stable?}
+\textbf{Q18. How did you verify that your three UV-vs.-optical radial diagnostics ($(\text{FUV}-r)$, $\mathcal{R}_{\text{UV/opt}}$, $\Delta f$) are free of numerical or geometric artifacts?}
 \\
-\textbf{A18.} Standard ONNX opset-18 and dynamic INT8 quantizers lack universal kernels for hyperbolic ops. Because KINETIC's inputs are strictly non-negative ($z = x_{\text{RL}}/b \ge 0$, $u \in [0, 4.14]$), $\ln(z + \sqrt{z^2+1})$ has zero catastrophic cancellation and $\frac{1}{2}(e^u - e^{-u})$ has zero overflow ($e^{4.14} \approx 62.7$), yielding a max FP32 discrepancy of just $1.16\times 10^{-7}$.
+\textbf{A18.} By proving the Flat-Color Invariance Theorem (Proof A.7): if $I_{\text{FUV}} = c \cdot I_r$ everywhere, then $(\text{FUV}-r)(r) = \text{const}$, $\mathcal{R}_{\text{UV/opt}}(r) \equiv 1$, and $\Delta f(r) \equiv 0$ in every annulus, regardless of galaxy shape or inclination. This theorem is enforced automatically in CI via \texttt{test\_uv\_optical\_radial\_diagnostics\_flat\_color\_invariance} ($6/6$ \texttt{pytest} passing), alongside \texttt{test\_galaxy\_splits\_are\_leak\_free} ($145/24/24$ mass-stratified zero-overlap splits).
 
-\textbf{Q19. Why is ONNX Runtime INT8 slower ($116.65\text{ ms}$) than ONNX Runtime FP32 ($60.99\text{ ms}$) on CPU despite being $3.27\times$ smaller ($1.53\text{ MB}$)?}
+\textbf{Q19. Why use $D_4$ dihedral augmentation instead of arbitrary continuous rotations?}
 \\
-\textbf{A19.} On non-VNNI x86 CPUs lacking hardware \texttt{VPDPBUSD} instructions, dynamic INT8 must quantize activations to \texttt{UINT8} and dequantize back to \texttt{FP32} at every convolutional layer, exceeding AVX2 FP32 FMA cost for a compact $32$-channel network. Thus we recommend ORT FP32 ($16.40\text{ FPS}$, $0.0000\%$ drift) for standard CPUs and ORT INT8 ($1.53\text{ MB}$, $0.0002\%$ drift) for flash-limited VNNI/ARM-SDOT edge payloads.
+\textbf{A19.} Arbitrary rotations require bilinear/bicubic interpolation, which introduces an extra smoothing kernel that violates the exact $4.2''$ Moffat PSF model and drifts integrated flux. $D_4$ (4 rotations $\times$ 2 flips) is an exact pixel permutation that strictly commutes with the radially symmetric Moffat PSF and $D_4$ sum pooling while conserving flux to machine precision.
 
-\textbf{Q20. What are the three most impactful next scientific upgrades to KINETIC?}
+\textbf{Q20. Why did you replace \texttt{torch.asinh} and \texttt{torch.sinh} with \texttt{log}/\texttt{sqrt}/\texttt{exp} for 3-input ONNX export, and is it numerically stable?}
 \\
-\textbf{A20.} (1) Replacing the $L_1+L_2$ forward term with an exact Poisson negative-log-likelihood loss using per-pixel exposure maps $T_{\text{exp}}$ to further tighten outskirt FE on shallow $90$--$214\text{ s}$ frames; (2) Conditioning on spatially varying detector-position PSFs rather than a field-averaged $4.2''$ Moffat kernel; and (3) Jointly fusing the already-staged $193$ GALEX NUV ($5.3''$) + FUV ($4.2''$) bands with SDSS $r$-band to produce resolved $\text{FUV} - \text{NUV}$ UV-slope (dust attenuation) maps---directly analogous to multi-band thermal/hyperspectral sharpening in EO.
+\textbf{A20.} Standard ONNX opset-18 and dynamic INT8 quantizers lack universal kernels for hyperbolic ops. Because KINETIC's inputs are strictly non-negative ($z = x_{\text{RL}}/b \ge 0$, $u \in [0, 4.14]$), $\ln(z + \sqrt{z^2+1})$ has zero catastrophic cancellation and $\frac{1}{2}(e^u - e^{-u})$ has zero overflow ($e^{4.14} \approx 62.7$), yielding a max FP32 discrepancy of just $1.21\times 10^{-7}$ across all $24$ test galaxies.
+
+\textbf{Q21. How did 3-input Tri-Band ONNX Runtime INT8 perform relative to ORT FP32 and PyTorch FP32 on CPU?}
+\\
+\textbf{A21.} On the 3-input Tri-Band graph (\texttt{fuv\_hr\_init, sdr\_hr\_norm, nuv\_hr\_norm}), ORT INT8 compressed the model by $3.27\times$ ($5.00\text{ MB} \to 1.53\text{ MB}$) while running \textbf{faster than ORT FP32} ($141.75\text{ ms}$ / $7.05\text{ FPS}$ vs.\ $159.07\text{ ms}$ / $6.29\text{ FPS}$) due to reduced L2/L3 weight-cache pressure, with Stage-3 $\Pi_{\text{flux}}$ holding flux drift to $0.0001\%$ and PSNR drift to $+0.02\text{ dB}$ ($25.59$ vs.\ $25.57\text{ dB}$, \texttt{ACCEPTED}). PyTorch FP32 remains fastest on desktop CPU ($96.61\text{ ms}$, $10.35\text{ FPS}$) via multi-threaded oneDNN/MKL fusion, while ORT INT8 is ideal for compact standalone edge payloads.
+
+\textbf{Q22. What are the highest-impact next scientific upgrades to KINETIC?}
+\\
+\textbf{A22.} (1) Conditioning on spatially varying detector-position PSFs (off-axis coma/astigmatism across the $1.2^\circ$ GALEX field of view) rather than a field-averaged $4.2''$ Moffat kernel; (2) Jointly super-resolving both FUV ($4.2''$) and NUV ($5.3''$) simultaneously to produce $1.3''$ resolved $(\text{FUV}-\text{NUV})$ UV-slope dust-attenuation maps ($\beta_{\text{UV}}$); and (3) Cross-validating restored sub-PSF clumps directly against archival AstroSat/UVIT ($1.4''$) and HST/SBC UV observations---directly mirroring multi-sensor validation in operational EO constellations.

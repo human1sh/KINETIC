@@ -1,0 +1,132 @@
+\chapter{Scientific Self-Discovery: Radial Color, UV Excess \& The PSF-Bias Illusion}
+
+\section{The Story: The Subtle Trap Hidden Inside Every Multi-Wavelength Color Plot}
+
+Up to Chapter~9, we verified that Tri-Band KINETIC conserves total flux ($0.366\%$), preserves outer-disk flux ($4.866\%$), sharpens half-light radii ($+29.05\%$ across $24/24$ unseen galaxies), beats classical baselines on the Wald Protocol ($36.17\text{ dB}$, $4.96\%$ $R_e$ error), and attaches honest $\pm 1\sigma$ $D_4$ error bars ($5.27\%$).
+
+Now comes the payoff that justifies all nine chapters of physics: \textbf{What new astrophysics do we actually discover when we compare our resolution-matched KINETIC FUV profiles against SDSS $r$-band across all 24 unseen test galaxies?}
+
+First, pause and spot a devastating observational trap! Suppose you take a \emph{completely uniform} galaxy whose star-formation rate per unit stellar mass is identical from center to edge (zero true color gradient). Now observe it with our two real telescopes:
+\begin{itemize}[leftmargin=1.5em]
+  \item \textbf{SDSS $r$-band ($1.3''$ PSF)} keeps the central bulge razor-sharp and bright at $r = 0''$.
+  \item \textbf{Raw GALEX FUV ($4.2''$ PSF)} smears the central UV peak outward into a wide halo!
+\end{itemize}
+When you divide or subtract those two mismatched images, \textbf{the center looks artificially dim in UV (fake ``red/quenched core'') while the outskirts look artificially bright in UV (fake ``outer star-forming disk'')!} Even a genuine central starburst gets disguised as an inside-out quenched galaxy purely because GALEX is $3.2\times$ blurrier than SDSS!
+
+\begin{plainbox}[In Plain English: Putting a Blurry Blue Lens Over a Sharp Red Painting]
+Imagine painting a bullseye where the inner circle and outer ring have the \emph{exact same} shade of purple (equal red and blue paint). Now blur \emph{only} the blue paint with a wet sponge! The blue paint smears out of the center and pools into the outer ring. Step back and look: the center suddenly looks bright red, and the outer ring looks bright blue---even though the true painting was uniform purple! To see the true color of the galaxy, you must either blur the sharp red image \emph{down} (destroying your $1.3''$ resolution!) or deconvolve the blurry blue image \emph{up} with KINETIC!
+\end{plainbox}
+
+\section{Three Normalized UV-vs.-Optical Radial Diagnostics}
+
+To measure where young star formation lives relative to old stellar mass without fooling ourselves, \texttt{src/photometry.py} computes \textbf{three complementary radial diagnostics} from the center ($r = 0''$) out to $r = 16''$:
+
+\begin{enumerate}[leftmargin=1.5em]
+  \item \textbf{Calibrated Radial Color Profile $(\text{FUV} - r)(r)$:}
+  \[
+    (\text{FUV} - r)(r) = \mu_{\text{FUV}}(r) - \mu_r(r) \quad [\text{AB mag}].
+  \]
+  Because magnitudes run backwards (smaller $\mu_{\text{FUV}}$ means \emph{more} UV light), a \textbf{smaller} $(\text{FUV} - r)$ value means \textbf{bluer, younger, more intensely star-forming}:
+  \begin{itemize}[leftmargin=1.2em]
+    \item \textbf{Blue Cloud ($(\text{FUV}-r) < 3\text{ mag}$):} Active, vigorous star formation.
+    \item \textbf{Green Valley ($3 \le (\text{FUV}-r) \le 5\text{ mag}$):} Transitioning / quenching populations.
+    \item \textbf{Red Sequence ($(\text{FUV}-r) > 5\text{ mag}$):} Quenched, old red-and-dead stars.
+  \end{itemize}
+
+  \item \textbf{Normalized Specific Star-Formation Rate Proxy $R_{\text{UV/opt}}(r)$:}
+  Let $f_{\text{FUV}}(r) = I_{\text{FUV}}(r) / \sum I_{\text{FUV}}$ and $f_r(r) = I_r(r) / \sum I_r$ be the \emph{normalized} radial light fractions in each band (each summing to $1$ across the galaxy). Their ratio is a dimensionless, distance-independent proxy for local specific star-formation rate ($\text{sSFR} = \text{SFR}/M_\star$) relative to the galaxy's own average:
+  \[
+    R_{\text{UV/opt}}(r) = \frac{f_{\text{FUV}}(r)}{f_r(r)}.
+  \]
+  \begin{itemize}[leftmargin=1.2em]
+    \item $R_{\text{UV/opt}}(r) > 1$: Young star formation is \textbf{concentrated} at radius $r$ compared to stellar mass.
+    \item $R_{\text{UV/opt}}(r) = 1$: Perfectly flat color gradient (star formation tracks stellar mass identically).
+    \item $R_{\text{UV/opt}}(r) < 1$: Star formation is \textbf{suppressed} at radius $r$ relative to old stars.
+  \end{itemize}
+
+  \item \textbf{Fractional Light Excess $\Delta f(r)$:}
+  \[
+    \Delta f(r) = f_{\text{FUV}}(r) - f_r(r).
+  \]
+  Whereas $R_{\text{UV/opt}}(r)$ can get noisy in very faint outer annuli where $f_r(r) \to 0$, the difference $\Delta f(r)$ stays rock-solid everywhere and obeys an exact conservation law: $\sum_r \Delta f(r) \equiv 0$! Positive $\Delta f(r)$ near $r < 4''$ immediately flags a \textbf{central UV excess (starburst)}; negative $\Delta f(r)$ at the core with positive $\Delta f(r)$ in the $4''$--$16''$ disk immediately flags \textbf{inside-out quenching / an outer star-forming ring or disk}!
+\end{enumerate}
+
+All three diagnostics are permanently locked against mathematical bugs by our 6th automated unit test in \texttt{tests/test\_psf\_physics.py} (\texttt{test\_uv\_optical\_radial\_diagnostics\_flat\_color\_invariance}), which proves that a flat-color synthetic galaxy yields exact $R_{\text{UV/opt}}(r) \equiv 1.0$, $\Delta f(r) \equiv 0.0$, and $\Delta(\text{FUV}-r) \equiv 0.0$.
+
+\begin{toybox}[Work It Out By Hand: How a $4.2''$ PSF Invents a Fake $-1.1\text{ mag}$ Color Gradient]
+Suppose a real galaxy has a \textbf{perfectly flat color} everywhere, with $60\%$ of both its FUV and $r$-band light in the inner core ($r < 4''$) and $40\%$ in the outer disk ($4''$--$16''$):
+\[
+  f_r = [0.60,\ 0.40], \qquad f_{\text{FUV}}^{\text{true}} = [0.60,\ 0.40].
+\]
+Check the true diagnostics: $R_{\text{UV/opt}} = [1.00,\ 1.00]$, $\Delta f = [0.00,\ 0.00]$, and the outer-minus-inner color gradient $\Delta(\text{FUV}-r) = (\text{FUV}-r)_{\text{outer}} - (\text{FUV}-r)_{\text{inner}} = \mathbf{0.00\text{ mag}}$.
+
+Now pass \emph{only} FUV through the blurry $4.2''$ GALEX PSF, which smears half of the inner UV light outward into the disk:
+\[
+  f_{\text{FUV}}^{\text{raw}} = [0.30,\ 0.70] \quad (\text{total still } 1.00!).
+\]
+Compute the apparent (biased!) diagnostics on raw GALEX vs.\ sharp SDSS:
+\begin{enumerate}[leftmargin=1.5em]
+  \item \textbf{Normalized sSFR proxy:} $R_{\text{UV/opt}}^{\text{raw}} = [0.30/0.60,\ 0.70/0.40] = [\mathbf{0.50},\ \mathbf{1.75}]$! The core looks $3.5\times$ less star-forming than the disk!
+  \item \textbf{Fractional light excess:} $\Delta f^{\text{raw}} = [\mathbf{-0.30},\ \mathbf{+0.30}]$!
+  \item \textbf{Apparent color gradient:}
+  \[
+    \Delta(\text{FUV}-r)_{\text{raw}} = -2.5\log_{10}\!\left(\frac{0.70/0.40}{0.30/0.60}\right) = -2.5\log_{10}(3.5) \approx \mathbf{-1.36\text{ mag}!}
+  \]
+\end{enumerate}
+Pure optical blur just turned a completely uniform galaxy into a fake ``strongly inside-out quenched'' galaxy with a $-1.36\text{ mag}$ gradient!
+\end{toybox}
+
+\section{All 24 Unseen Galaxies: Uncovering True Radial Star-Formation Structure}
+
+Figure~\ref{fig:ch10_all24_color} displays all three normalized UV-vs.-optical radial diagnostics across every single one of our \textbf{24 unseen test galaxies}, comparing raw $4.2''$ GALEX FUV (dashed) against KINETIC upward resolution-matched FUV (solid, with shaded $\pm 1\sigma$ $D_4$ uncertainty bands).
+
+\begin{figure}[H]
+  \centering
+  \includegraphics[width=0.99\textwidth]{../../outputs/figures/06_radial_color_and_uv_excess_profiles.png}
+  \caption{Complete atlas of radial $(\text{FUV}-r)(r)$ color profiles, normalized sSFR proxy $R_{\text{UV/opt}}(r)$, and fractional light excess $\Delta f(r) = f_{\text{FUV}} - f_r$ across all \textbf{24 unseen test galaxies}. Blue Cloud ($< 3$), Green Valley ($3$--$5$), and Red Sequence ($> 5$) regimes are shaded alongside KINETIC's $\pm 1\sigma$ $D_4$ epistemic uncertainty bands.}
+  \label{fig:ch10_all24_color}
+\end{figure}
+
+\section{The Population-Level Discovery: From $1/24$ to $11/24$ Genuine Central Starbursts!}
+
+Now define the summary radial color gradient for every galaxy as:
+\[
+  \Delta(\text{FUV}-r) \;\equiv\; (\text{FUV}-r)_{\text{outer}\ (4''\text{--}16'')} \;-\; (\text{FUV}-r)_{\text{inner}\ (<4'')}.
+\]
+Check the sign carefully (remember smaller magnitude = bluer!):
+\begin{itemize}[leftmargin=1.5em]
+  \item \textbf{$\Delta(\text{FUV}-r) > 0$ (Bluer Center):} The inner core is bluer than the outer disk $\Rightarrow$ \textbf{Central Starburst}!
+  \item \textbf{$\Delta(\text{FUV}-r) < 0$ (Redder Center / Bluer Outskirts):} The outer disk is bluer than the core $\Rightarrow$ \textbf{Inside-Out Quenching / Outer Star-Forming Disk}!
+\end{itemize}
+
+When we plot $\Delta(\text{FUV}-r)$ across all 24 unseen galaxies before and after KINETIC upward resolution matching (Figure~\ref{fig:ch10_pop_summary}), an astonishing population-level bias leaps off the page:
+\begin{enumerate}[leftmargin=1.5em]
+  \item \textbf{Before KINETIC (Raw $4.2''$ GALEX vs.\ $1.3''$ SDSS):} PSF blur systematically pushed \textbf{23 out of 24 galaxies} into negative gradients (\textbf{median $= -1.01\text{ mag}$}), leaving only \textbf{1 / 24} galaxies looking like a central starburst! An astronomer trusting raw mismatched photometry would falsely conclude that almost \emph{no} galaxies in this sample host central starbursts!
+  \item \textbf{After KINETIC Upward Resolution Matching:} Removing the $4.2''$ Moffat blur shifts the population median cleanly to \textbf{$-0.01\text{ mag}$}, unveiling \textbf{11 / 24 ($46\%$)} genuine \textbf{central starbursts ($\Delta > 0$)} while faithfully preserving \textbf{13 / 24 ($54\%$)} genuine \textbf{inside-out quenching / outer star-forming disks ($\Delta < 0$)}!
+\end{enumerate}
+
+Notice why preserving \emph{both} populations ($46\%$ central starbursts AND $54\%$ inside-out quenched disks) is the ultimate proof of scientific honesty: if KINETIC were blindly copying SDSS optical cores into FUV, it would have forced \emph{every} galaxy to $\Delta \approx 0$ or $\Delta > 0$. Instead, Tri-Band NUV conditioning lets each galaxy reveal its true underlying astrophysics!
+
+\begin{figure}[H]
+  \centering
+  \includegraphics[width=0.98\textwidth]{../../outputs/figures/07_population_color_gradient_summary.png}
+  \caption{Population-level color gradient discovery across all 24 unseen test galaxies. Raw $4.2''$ GALEX blur systematically biases $23/24$ galaxies negative (median $-1.01\text{ mag}$, leaving only $1/24$ appearing as a central starburst). KINETIC upward resolution matching (median $-0.01\text{ mag}$) recovers $11/24$ ($46\%$) genuine central starbursts ($\Delta > 0$) while preserving $13/24$ ($54\%$) inside-out quenching / outer star-forming disks ($\Delta < 0$).}
+  \label{fig:ch10_pop_summary}
+\end{figure}
+
+\begin{eobox}[Earth Observation Twin: Cross-Resolution NDVI, NDWI \& Thermal-Gradient Bias]
+This exact PSF-mismatch color illusion plagues satellite Earth Observation every single day!
+\begin{itemize}[leftmargin=1.5em]
+  \item When computing \textbf{NDWI} (Normalized Difference Water Index) or \textbf{SWIR moisture indices} by pairing a sharp $10\text{ m}$ Sentinel-2 Green/NIR band with a coarse $20\text{ m}$ SWIR band---or computing \textbf{Urban Heat Island gradients} by pairing sharp $10\text{ m}$ land-cover maps with coarse $100\text{ m}$ Landsat thermal bands---the coarser band's PSF smears hot urban cores into surrounding parks and blurs narrow riverbanks into dry soil!
+  \item Just like raw GALEX hid $10$ out of $11$ central starbursts behind a $-1.01\text{ mag}$ PSF bias, uncompensated cross-resolution EO indices systematically underestimate peak urban heat stress and misclassify narrow riparian vegetation belts. Physics-unrolled upward resolution matching removes the sensor bias without throwing away $10\text{ m}$ spatial detail!
+\end{itemize}
+\end{eobox}
+
+\begin{checkbox}[Test Yourself in 60 Seconds]
+\begin{enumerate}[leftmargin=1.5em]
+  \item Why does a \textbf{positive} outer-minus-inner color gradient $\Delta(\text{FUV}-r) = (\text{FUV}-r)_{\text{outer}} - (\text{FUV}-r)_{\text{inner}} > 0$ indicate a \textbf{central starburst} rather than a red core?
+  \item For a galaxy with a perfectly flat color profile (identical FUV and $r$-band radial shapes), what are the exact values of $R_{\text{UV/opt}}(r)$ and $\Delta f(r)$ at every radius?
+  \item Why is the fact that KINETIC recovers $11/24$ ($46\%$) $\Delta > 0$ \emph{and} preserves $13/24$ ($54\%$) $\Delta < 0$ stronger evidence of physical honesty than if all $24/24$ shifted to $\Delta > 0$?
+\end{enumerate}
+\emph{(Check your answers in Appendix~B!)}
+\end{checkbox}

@@ -12,9 +12,9 @@ If you remember nothing else from this entire book, remember that sentence. A sm
 
 \section*{The Real Research Bottleneck That Started KINETIC}
 
-During DST-SERB research on galaxy mergers at the Indian Institute of Astrophysics (IIA Bengaluru), we wanted to answer a clean, physical question: \emph{When two galaxies collide and merge, where does the burst of new star formation actually happen?} Does it ignite exclusively in the dense inner nucleus, or do tidal shock waves also light up the faint outer disk and tidal tails?
+During DST-SERB research on galaxy evolution at the Indian Institute of Astrophysics (IIA Bengaluru), we wanted to answer a clean, physical question across \textbf{193 diverse archival galaxies}---spanning post-mergers, star-forming spirals, compact dwarfs, and quenched red control galaxies: \emph{Where inside a galaxy does new star formation actually happen?} Does it ignite exclusively in the dense inner nucleus (central starburst), or does the core shut down first while the outer disk keeps forming stars (inside-out quenching)?
 
-To measure \textbf{young, massive stars} ($< 100\text{ Myr}$ old), astronomers rely on space-based ultraviolet light---specifically NASA's \textbf{GALEX Far-UV (FUV)} channel ($\lambda \approx 154\text{ nm}$). To see the \textbf{underlying stellar skeleton}---the core, spiral arms, bars, and tidal bridges---we pair it with ground-based \textbf{SDSS $r$-band} optical images ($\lambda \approx 623\text{ nm}$).
+To measure \textbf{young, massive stars} ($< 100\text{ Myr}$ old), astronomers rely on space-based ultraviolet light---specifically NASA's \textbf{GALEX Far-UV (FUV)} channel ($\lambda \approx 154\text{ nm}$). To see the \textbf{underlying stellar skeleton}---the core, spiral arms, bars, and tidal bridges---we pair it with ground-based \textbf{SDSS $r$-band} optical images ($\lambda \approx 623\text{ nm}$), and bridge the two using high-SNR \textbf{GALEX Near-UV (NUV)} ($\lambda \approx 1771$--$2831\,\text{\AA}$, $5.3''$ PSF) as a UV-activity filter so the model knows which optical structures are genuinely UV-active versus old red-and-dead bulges!
 
 And right there, we hit a brutal instrumental brick wall:
 \begin{itemize}[leftmargin=1.5em]
@@ -41,7 +41,7 @@ Look at what that $3.2\times$ resolution gap does to radial star-formation profi
   \node[align=center,font=\small\bfseries,AstroPurple] at (2.3,-0.65) {GALEX FUV ($4.2''$ PSF, $1.5''/\text{px}$)\\Only $\sim 27\times 27$ px $\Rightarrow$ 9--10 blurred rings};
 
   % Arrow in middle
-  \draw[-{Stealth[length=3mm]},ultra thick,PrimaryNavy] (5.0,2.3) -- (7.0,2.3) node[midway,above,font=\small\bfseries,PrimaryNavy]{KINETIC} node[midway,below,font=\scriptsize,AccentTeal]{$4\times$ grid, $\Delta R_e +28.6\%$};
+  \draw[-{Stealth[length=3mm]},ultra thick,PrimaryNavy] (5.0,2.3) -- (7.0,2.3) node[midway,above,font=\small\bfseries,PrimaryNavy]{KINETIC} node[midway,below,font=\scriptsize,AccentTeal]{$4\times$ grid, $\Delta R_e +29.05\%$};
 
   % Right box: SDSS / KINETIC fine grid
   \begin{scope}[xshift=7.4cm]
@@ -57,10 +57,10 @@ Look at what that $3.2\times$ resolution gap does to radial star-formation profi
     \foreach \r in {0.25,0.50,0.75,1.00,1.25,1.50,1.75,2.00} {
       \draw[ToyGreen!70,thin,dashed] (2.3,2.3) circle (\r cm);
     }
-    \node[align=center,font=\small\bfseries,PrimaryNavy] at (2.3,-0.65) {KINETIC FUV on SDSS Grid ($0.396''/\text{px}$)\\$100\times 100$ px, $0.392\%$ Global FE, $3.77\%$ Outskirt FE};
+    \node[align=center,font=\small\bfseries,PrimaryNavy] at (2.3,-0.65) {KINETIC Tri-Band FUV ($0.396''/\text{px}$)\\$100\times 100$ px, $0.366\%$ Global FE, $4.866\%$ Outskirt FE};
   \end{scope}
 \end{tikzpicture}
-\caption{The 9--10 radial aperture bottleneck that motivated KINETIC. Native GALEX FUV blurs a $40''$ galaxy into roughly $27\times 27$ pixels with a $4.2''$ PSF. KINETIC uses $1.3''$ SDSS $r$-band structural guidance plus exact Moffat PSF physics to deconvolve FUV onto the $100\times 100$ fine grid while conserving total and outer-disk flux.}
+\caption{The 9--10 radial aperture bottleneck that motivated KINETIC. Native GALEX FUV blurs a $40''$ galaxy into roughly $27\times 27$ pixels with a $4.2''$ PSF. Tri-Band KINETIC combines $1.3''$ SDSS $r$-band structural edges with high-SNR GALEX NUV UV-activity filtering and exact Moffat PSF physics to deconvolve FUV onto the $100\times 100$ fine grid while conserving total and outer-disk flux.}
 \label{fig:ch00_bottleneck}
 \end{figure}
 
@@ -103,22 +103,25 @@ Each chapter is written in Richard Feynman's spirit: \emph{never hide behind jar
 \textbf{Bicubic Upsampling} & Smooth polynomial interpolation that enlarges a grid ($25\times 25 \rightarrow 100\times 100$) without removing PSF blur. Our weakest classical baseline. \\
 \textbf{CCD (SDSS)} & Charge-Coupled Device: collects analog electron charges in each pixel, has Gaussian readout noise, and almost never has exact zero pixels. \\
 \textbf{CPS (Counts/sec)} & Physical flux unit of GALEX intensity maps: raw photon counts divided by exposure time (\texttt{EXPTIME} in seconds). \\
-\textbf{$D_4$ Dihedral Group} & The 8 exact symmetries of a square (4 rotations $\times$ 2 flips). Every $D_4$ transform preserves total pixel sum to machine precision. \\
+\textbf{$D_4$ Dihedral Group} & The 8 exact symmetries of a square (4 rotations $\times$ 2 flips). Every $D_4$ transform preserves total pixel sum to machine precision and powers both training augmentation and calibration-free $\pm 1\sigma$ epistemic uncertainty quantification. \\
 \textbf{Deconvolution} & Undoing optical blur (PSF convolution) to recover the sharper true sky scene. Fundamentally ill-posed in the presence of noise. \\
 \textbf{Forward Operator ($\mathcal{A}$)} & The exact physics simulator that takes a sharp $100\times 100$ HR prediction, blurs it with the $31\times 31$ Moffat PSF, and $4\times$ sum-pools it to $25\times 25$ LR. \\
-\textbf{FWHM} & Full Width at Half Maximum: the diameter of a point source's blurred spot at $50\%$ of its peak height ($4.2''$ for GALEX FUV; $1.3''$ for SDSS $r$). \\
-\textbf{Global Flux Error (FE)} & Percentage difference between total integrated predicted flux and total observed flux across the whole galaxy cutout. KINETIC achieves $0.392\%$. \\
-\textbf{Half-Light Radius ($R_e$)} & The radius enclosing exactly $50\%$ of a galaxy's total light. Deconvolution shrinks $R_e$ (positive $\Delta R_e$ sharpening) by pulling blurred light back into the core. \\
-\textbf{INT8 Quantization} & Compressing 32-bit floating-point weights to 8-bit integers ($3.27\times$ smaller file: $5.00\text{ MB} \rightarrow 1.53\text{ MB}$) while auditing radiometric drift. \\
+\textbf{FWHM} & Full Width at Half Maximum: the diameter of a point source's blurred spot at $50\%$ of its peak height ($4.2''$ for GALEX FUV; $5.3''$ for GALEX NUV; $1.3''$ for SDSS $r$). \\
+\textbf{Global Flux Error (FE)} & Percentage difference between total integrated predicted flux and total observed flux across the whole galaxy cutout. Tri-Band KINETIC achieves $0.366\%$ ($24/24 < 1.16\%$). \\
+\textbf{Half-Light Radius ($R_e$)} & The radius enclosing exactly $50\%$ of a galaxy's total light. Deconvolution shrinks $R_e$ (positive $\Delta R_e$ sharpening: $+29.05\%$ across $24/24$ unseen galaxies) by pulling blurred light back into the core. \\
+\textbf{INT8 Quantization} & Compressing 32-bit floating-point weights to 8-bit integers ($3.27\times$ smaller file: $5.00\text{ MB} \rightarrow 1.53\text{ MB}$, $141.75\text{ ms}$, $7.05\text{ FPS}$) while auditing radiometric drift ($0.0001\%$ flux drift). \\
 \textbf{Luptitude ($\operatorname{asinh}$)} & Astronomical inverse hyperbolic sine brightness scale: behaves linearly near zero (handling faint outskirts safely) and logarithmically at bright cores. \\
 \textbf{MCP (GALEX)} & Microchannel Plate photon-counting detector: registers discrete integer photons ($0, 1, 2, \dots$), leaving $85\%$--$96\%$ of sky pixels at exact zero in short exposures. \\
 \textbf{Moffat PSF ($\beta=2.5$)} & Bell-shaped blur profile with heavier power-law wings than a Gaussian, matching real telescope scattering and UV halos far better. \\
-\textbf{ONNX Runtime (ORT)} & Open Neural Network Exchange inference engine that runs our trained model in pure C++ on CPUs without PyTorch ($60.99\text{ ms}$, $16.40\text{ FPS}$). \\
+\textbf{NUV (Near-UV)} & GALEX $1771$--$2831\,\text{\AA}$ ($5.3''$ PSF) high-SNR ultraviolet band used in Tri-Band KINETIC as a UV-activity filter to distinguish star-forming structures from quenched red optical bulges. \\
+\textbf{ONNX Runtime (ORT)} & Open Neural Network Exchange inference engine that runs our 3-input Tri-Band model in pure C++ on CPUs without PyTorch (FP32: $159.07\text{ ms}$, $6.29\text{ FPS}$; INT8: $141.75\text{ ms}$, $7.05\text{ FPS}$). \\
 \textbf{Outskirt Annulus} & The radial ring from $4''$ to $16''$ around the galaxy center, isolating faint outer disks and tidal tails from the bright inner core. \\
 \textbf{Physics Unrolling} & Embedding iterative physical solvers (12 exact Richardson--Lucy steps) directly inside a neural network as Stage~1 before learned refinement. \\
+\textbf{Poisson KL / NLL} & Generalized Poisson Kullback--Leibler divergence forward loss ($\lambda_{\text{poisson}} = 0.25$) tailored to discrete photon-counting noise variance $\operatorname{Var}(K) = \mu$. \\
 \textbf{PSNR / SSIM} & Peak Signal-to-Noise Ratio (dB, higher is better) and Structural Similarity Index ($0$ to $1$, higher is better) measuring image fidelity. \\
 \textbf{Richardson--Lucy (RL)} & Classical iterative Bayesian deconvolution algorithm designed for Poisson photon counts; conserves flux naturally but amplifies high-frequency noise if over-iterated. \\
-\textbf{SPADE Modulation} & Spatially Adaptive Denormalization: injects SDSS $r$-band edge cues as bounded multiplicative/additive feature gains ($\gamma, \beta$) without copying optical flux directly. \\
+\textbf{SPADE Modulation} & Spatially Adaptive Denormalization: injects 4-channel Tri-Band \texttt{[sdr\_norm, dx, dy, nuv\_norm]} cues as bounded multiplicative/additive feature gains ($\gamma, \beta$) without copying optical flux directly. \\
+\textbf{Surface Brightness ($\mu_{\text{FUV}}$)} & Calibrated AB magnitude per square arcsecond ($\text{mag/arcsec}^2$), converting linear CPS/px via $ZP_{\text{FUV}} = 18.82$ and pixel area $0.396^2\text{ arcsec}^2$, linked directly to $\Sigma_{\text{SFR}}$ ($M_\odot/\text{yr}/\text{kpc}^2$). \\
 \textbf{TAN WCS} & Gnomonic tangent-plane World Coordinate System: maps curved celestial coordinates (RA, Dec) onto a flat 2D pixel grid. \\
 \textbf{Wald Protocol} & Standard remote-sensing validation test: blur a sharp HR image with the exact coarse PSF to create synthetic LR input with known HR ground truth. \\
 \bottomrule

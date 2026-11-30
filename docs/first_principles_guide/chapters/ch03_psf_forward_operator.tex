@@ -117,7 +117,7 @@ The inverse problem of recovering $x$ from $y = D_4(H * x) + \varepsilon$ is \te
   \item \textbf{Underdetermined Nullspace of $D_4$ (Aliasing):} The $4\times$ sum-pooling operator $D_4 : \mathbb{R}^{100\times 100} \to \mathbb{R}^{25\times 25}$ maps a $10{,}000$-dimensional space into a $625$-dimensional space. By the Rank--Nullity Theorem, $\dim(\ker(\mathcal{A})) \ge 10{,}000 - 625 = 9{,}375$. Infinitely many high-resolution images $x + v$ (with $v \in \ker(\mathcal{A})$) produce the \emph{exact same} coarse GALEX observation $y$!
 \end{enumerate}
 
-This nullspace analysis explains the core architectural philosophy of KINETIC: \textbf{physics alone} ($\mathcal{A}(x) \approx y$) constrains the $625$-dimensional range space (ensuring radiometric flux conservation and forward consistency), while \textbf{cross-band SDSS $r$-band morphology} + \textbf{learned natural galaxy priors} resolve the $9{,}375$-dimensional nullspace!
+This nullspace analysis explains the core architectural philosophy of KINETIC: \textbf{physics alone} ($\mathcal{A}(x) \approx y$) constrains the $625$-dimensional range space (ensuring radiometric flux conservation and forward consistency), while \textbf{Tri-Band cross-sensor conditioning} ($1.3''$ SDSS $r$-band structural boundaries + high-SNR GALEX NUV UV-support) + \textbf{learned natural galaxy priors} resolve the $9{,}375$-dimensional nullspace!
 
 \section{Formalization of Wald's Protocol for Reference-Free Evaluation}
 
@@ -134,7 +134,7 @@ In remote sensing pan-sharpening, \textbf{Wald's Protocol} (Wald et al., 1997) d
   \begin{equation}
     y_{\text{synth}} = D_4(H * x_{\text{GT}}), \qquad x^{(0)}_{\text{synth}} = \operatorname{Bicubic}_{\uparrow 4}^{\text{flux}}(y_{\text{synth}}),
   \end{equation}
-  and run every restoration method (Bicubic, Richardson--Lucy, KINETIC No-Guide, KINETIC SDSS-Guided) to recover $\hat{x}_{\text{synth}}$, comparing directly against $x_{\text{GT}}$ in PSNR, SSIM, integrated flux error, and half-light radius error $|R_e(\hat{x}) - R_e(x_{\text{GT}})| / R_e(x_{\text{GT}})$.
+  and run every restoration method (Bicubic, Richardson--Lucy, KINETIC No-Guide, KINETIC SDSS-Only, and KINETIC SDSS+NUV Tri-Band) to recover $\hat{x}_{\text{synth}}$, comparing directly against $x_{\text{GT}}$ in PSNR, SSIM, integrated flux error, and half-light radius error $|R_e(\hat{x}) - R_e(x_{\text{GT}})| / R_e(x_{\text{GT}})$.
 \end{enumerate}
 
 \begin{astrobox}[EO Parallel: Sensor MTF and Wald's Protocol in Pan-Sharpening]

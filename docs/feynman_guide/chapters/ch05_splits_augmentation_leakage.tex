@@ -6,9 +6,9 @@ Richard Feynman famously told Caltech graduates: \emph{``The first principle is 
 
 In machine learning for imaging, it is shockingly easy to fool yourself into thinking your model is a genius when it has really just memorized the exam answers. Before writing a single line of \texttt{KineticNet}, we engineered three ironclad scientific guardrails in \texttt{src/dataset.py} and \texttt{tests/test\_psf\_physics.py}:
 \begin{enumerate}[leftmargin=1.5em]
-  \item \textbf{Galaxy-level, mass-stratified train/val/test splits} ($145 / 24 / 24$ across $193$ galaxies).
-  \item \textbf{Exact $D_4$ dihedral flux-preserving data augmentation} ($8\times$ geometric symmetry).
-  \item \textbf{Automated \texttt{pytest} physics invariants} ($5/5$ tests passing on every code change).
+  \item \textbf{Galaxy-level, mass-stratified train/val/test splits} ($145 / 24 / 24$ across $193$ diverse galaxies: post-mergers, spirals, dwarfs, and quenched controls).
+  \item \textbf{Exact $D_4$ dihedral flux-preserving data augmentation} ($8\times$ geometric symmetry---which later also powers our calibration-free $\pm 1\sigma$ epistemic uncertainty!).
+  \item \textbf{Automated \texttt{pytest} physics invariants} ($6/6$ tests passing on every code change).
 \end{enumerate}
 
 \section{Why Patch-Level Splitting Is Cheating---And Why Mass Stratification Matters}
@@ -68,7 +68,7 @@ Instead, physics hands us a gorgeous, exact symmetry group: \textbf{the dihedral
 \[
   D_4 = \{I,\ R_{90},\ R_{180},\ R_{270},\ F,\ F R_{90},\ F R_{180},\ F R_{270}\}.
 \]
-Every single element of $D_4$ simply permutes existing pixels with \textbf{zero interpolation}, \textbf{zero blur}, and \textbf{exact machine-precision flux conservation} ($\sum T(X) = \sum X$)! Crucially, we apply the \emph{exact same} $D_4$ transform simultaneously to \texttt{fuv\_hr\_init}, \texttt{fuv\_lr\_obs}, and \texttt{sdr\_hr\_norm} so the co-registered $4\times$ grid alignment remains mathematically locked.
+Every single element of $D_4$ simply permutes existing pixels with \textbf{zero interpolation}, \textbf{zero blur}, and \textbf{exact machine-precision flux conservation} ($\sum T(X) = \sum X$)! Crucially, we apply the \emph{exact same} $D_4$ transform simultaneously to \texttt{fuv\_hr\_init}, \texttt{fuv\_lr\_obs}, \texttt{sdr\_hr\_norm}, and \texttt{nuv\_hr\_norm} so all three bands remain mathematically co-registered on the exact $4\times$ grid.
 
 \begin{toybox}[Work It Out By Hand: Verifying Exact Flux Conservation Under $D_4$]
 Take a $2\times 2$ toy galaxy patch:
@@ -85,15 +85,16 @@ Sum the pixels: $0.9 + 3.5 + 0.4 + 1.2 = \mathbf{6.0}$ (exact!). Notice also tha
 \]
 \end{toybox}
 
-\section{The 5 Automated Physics Invariants (\texttt{pytest -v})}
+\section{The 6 Automated Physics Invariants (\texttt{pytest -v})}
 
-Good scientific software does not rely on human memory to catch regressions. In \texttt{tests/test\_psf\_physics.py}, KINETIC encodes 5 executable physics contracts that must pass (`5/5`) before any checkpoint or release is trusted:
+Good scientific software does not rely on human memory to catch regressions. In \texttt{tests/test\_psf\_physics.py}, KINETIC encodes 6 executable physics contracts that must pass (\texttt{6/6}) before any checkpoint or release is trusted:
 \begin{enumerate}[leftmargin=1.5em]
   \item \texttt{test\_psf\_kernels\_are\_normalized}: Both Gaussian and Moffat $31\times 31$ kernels sum to $1.0 \pm 10^{-5}$.
   \item \texttt{test\_forward\_operator\_conserves\_total\_flux}: Convolving and $4\times$ sum-pooling a $64\times 64$ HR source to $16\times 16$ LR conserves total flux to $0.1\%$.
-  \item \texttt{test\_kinetic\_net\_conserves\_flux\_and\_nonnegativity}: Even with untrained random weights, \texttt{KineticNet} outputs strictly non-negative flux ($\ge 0$) and conserves total flux to $10^{-4}$ relative tolerance!
+  \item \texttt{test\_kinetic\_net\_conserves\_flux\_and\_nonnegativity}: Even with untrained random weights, Tri-Band \texttt{KineticNet} outputs strictly non-negative flux ($\ge 0$) and conserves total flux to $10^{-4}$ relative tolerance!
   \item \texttt{test\_poisson\_sky\_subtraction\_preserves\_zero\_photon\_pixels}: On a simulated $90\%$-zero $300\text{ s}$ GALEX frame, sky estimation stays near $0.00033\text{ cps}$ (never jumping to $0.0033\text{ cps}$) and total galaxy flux remains strictly positive.
   \item \texttt{test\_galaxy\_splits\_are\_leak\_free}: Confirms $\text{Train}\cap\text{Val} = \text{Train}\cap\text{Test} = \text{Val}\cap\text{Test} = \emptyset$ and $|\text{Train}| + |\text{Val}| + |\text{Test}| = 193$.
+  \item \texttt{test\_uv\_optical\_radial\_diagnostics\_flat\_color\_invariance}: Verifies that when FUV and optical profiles have identical radial shape, the normalized sSFR proxy $R_{\text{UV/opt}}(r) \equiv 1.0$, fractional light excess $\Delta f(r) \equiv 0.0$, and radial color gradient $\Delta(\text{FUV}-r) \equiv 0.0$ identically!
 \end{enumerate}
 
 \begin{eobox}[Earth Observation Twin: Spatial Block Splits \& Satellite $D_4$ Augmentation]

@@ -15,19 +15,23 @@ One of the superpowers of a physicist working across astrophysics, Earth Observa
 \midrule
 \endhead
 GALEX FUV ($4.2''$, $1.5''/\text{px}$) & MODIS $500\text{ m}$ / Landsat Thermal $100\text{ m}$ & Coarse target modality $Y_{\text{LR}}$ \\
-SDSS $r$-band ($1.3''$, $0.396''/\text{px}$) & Sentinel-2 $10\text{ m}$ / Cartosat Panchromatic & High-resolution structural guide $I_g$ \\
+GALEX NUV ($5.3''$, $1771$--$2831\,\text{\AA}$) & Mid-resolution SWIR / NIR activity band & Cross-modal activity filter $I_{\text{NUV}}$ \\
+SDSS $r$-band ($1.3''$, $0.396''/\text{px}$) & Sentinel-2 $10\text{ m}$ / Cartosat Panchromatic & High-resolution structural guide $I_r$ \\
 RA / Dec celestial sphere & WGS84 Latitude / Longitude & Spherical coordinate manifold \\
 TAN WCS tangent plane & UTM map projection & Flat 2D grid co-registration \\
 Plate scale ($0.396''/\text{px}$) & Ground Sample Distance (GSD) & Spatial sampling interval $\Delta x$ \\
 MCP photon-counting sky ($\mu < 1$) & Dark-current / low-radiance SWIR & Sparse Poisson zero-inflated regime \\
 Moffat PSF ($\beta=2.5$, $31\times 31$) & Sensor MTF / PSF kernel & Linear blur operator $H$ \\
 $4\times 4$ flux-conserving sum pool & Area-weighted coarse aggregation & Decimation operator $\mathcal{D}_{4\times}$ \\
+Generalized Poisson KL / NLL loss & Sensor noise-matched likelihood & Photon-counting forward divergence \\
 Total CPS flux conservation & Surface reflectance / energy conservation & Hard projection layer $\sum \hat{X} = \sum X$ \\
 Outskirt annulus ($4''$--$16''$) & Regional parcel / watershed budget & Localized conservation mask $\mathcal{M}_{\text{ann}}$ \\
 Luptitude ($\operatorname{asinh}(x/s)$) & SAR dB / log-radiance stretch & Invertible dynamic-range bijection \\
 12-step Richardson--Lucy & Iterative MTF deconvolution & Physics-unrolled warm start (Stage~1) \\
-Dual-branch SPADE modulator & Guided cross-band pan-sharpening & Bounded FiLM/SPADE conditioning \\
+Tri-Band SPADE modulator & Guided cross-band pan-sharpening & Bounded 4-ch FiLM/SPADE conditioning \\
+$D_4$ equivariance $\pm 1\sigma$ UQ & Nadir symmetry test-time ensemble & Calibration-free epistemic uncertainty \\
 Optical-to-UV flux leakage & Albedo-to-thermal leakage & Cross-modal hallucination artifact \\
+$(\text{FUV}-r)(r)$ PSF-mismatch bias & Cross-resolution NDVI/NDWI/UHI bias & Resolution-mismatched band-ratio bias \\
 Half-light radius $R_e$ sharpening & Ground-Resolved Distance (GRD) & Structural sharpness recovery metric \\
 Synthetic Wald Protocol & Wald's Protocol (1997) & Self-consistent reduced-resolution test \\
 Radiometric drift guardrail & Onboard calibration verification & Post-quantization physics regression gate \\
@@ -48,15 +52,20 @@ Radiometric drift guardrail & Onboard calibration verification & Post-quantizati
 \endhead
 $X_{\text{HR}},\ X_{\text{pred}}$ & High-resolution ($100\times 100$, $0.396''/\text{px}$) FUV flux map in linear CPS/px. \\
 $Y_{\text{LR}},\ Y_{\text{obs}}$ & Coarse ($25\times 25$, $1.584''/\text{px}$) observed GALEX FUV flux map in CPS/px. \\
-$I_r$ & Arcsinh-stretched $100\times 100$ SDSS $r$-band optical structural guide. \\
+$I_r,\ I_{\text{NUV}}$ & Arcsinh-stretched $100\times 100$ SDSS $r$-band structural guide and GALEX NUV UV-activity filter. \\
 $H_{\text{Moffat}}$ & Unit-sum $31\times 31$ 2D Moffat PSF kernel ($\text{FWHM}=4.2''$, $\beta=2.5$). \\
 $\mathcal{A}(\cdot)$ & Differentiable forward operator: $\mathcal{D}_{4\times}(H_{\text{Moffat}} \ast \cdot)$. \\
 $\mu,\ T_{\text{exp}}$ & Mean Poisson photon count per sky pixel; GALEX exposure time (\texttt{EXPTIME}, s). \\
-$D_4$ & 8-element dihedral symmetry group of a square (4 rotations $\times$ 2 flips). \\
+$D_4,\ \sigma_{\text{D4}}$ & 8-element dihedral symmetry group (4 rotations $\times$ 2 flips) and pixel-wise $\pm 1\sigma$ epistemic uncertainty. \\
 $s,\ u$ & Luptitude softening scale ($s = 0.05 \times \max(X_{\text{RL}})$) and transformed value $u = \operatorname{asinh}(X/s)$. \\
 $\gamma,\ \beta$ & SPADE spatial affine modulation maps: $\gamma \in [0.5, 1.5]$, $\beta \in [-0.25, +0.25]$. \\
 $\Delta u$ & Bounded Luptitude residual output by Stage~2 U-Net: $\Delta u \in [-0.45, +0.45]$. \\
+$\mathcal{L}_{\text{Poisson}}$ & Generalized Poisson KL / NLL forward divergence ($\lambda_{\text{poisson}} = 0.25$). \\
 $\partial_x,\ \partial_y$ & Horizontal and vertical discrete spatial finite differences (structural gradients). \\
+$\mu_{\text{FUV}},\ \Sigma_{\text{SFR}}$ & Calibrated AB surface brightness ($\text{mag/arcsec}^2$, $ZP_{\text{FUV}} = 18.82$) and unobscured SFR density ($M_\odot/\text{yr}/\text{kpc}^2$). \\
+$(\text{FUV}-r)(r)$ & Calibrated radial color profile ($\mu_{\text{FUV}} - \mu_r$): Blue Cloud ($<3$), Green Valley ($3$--$5$), Red Sequence ($>5$). \\
+$R_{\text{UV/opt}}(r),\ \Delta f(r)$ & Normalized sSFR proxy $f_{\text{FUV}}(r)/f_r(r)$ and fractional light excess $f_{\text{FUV}}(r) - f_r(r)$. \\
+$\Delta(\text{FUV}-r)$ & Outer-minus-inner radial color gradient ($>0$: central starburst; $<0$: inside-out quenching / outer SF disk). \\
 $R_e,\ \Delta R_e$ & Half-light radius enclosing $50\%$ of galaxy flux; percentage sharpening $(R_e^{\text{init}} - R_e^{\text{pred}})/R_e^{\text{init}}$. \\
 $\text{FE}$ & Flux Error percentage: $|\sum \hat{F} - \sum F_{\text{obs}}| / \sum F_{\text{obs}} \times 100\%$. \\
 \bottomrule

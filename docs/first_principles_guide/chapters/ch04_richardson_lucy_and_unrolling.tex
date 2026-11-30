@@ -75,7 +75,7 @@ In KINETIC's \texttt{KineticNet.\_unrolled\_rl\_deconv} (\texttt{src/model.py}),
 \begin{itemize}[leftmargin=1.4em]
   \item At $K=12$, RL already captures $\approx 80\%$ of the genuine physical PSF deconvolution (reducing $R_e$ by $\sim 20\%$ and recovering the inner starburst peak) \emph{before} entering the severe speckle-amplification regime.
   \item Crucially, because the Moffat PSF kernel $H$ is fixed known physics, Stage 1 executes inside \texttt{torch.no\_grad()} during training---adding \textbf{zero backprop memory overhead} while still exporting cleanly into the ONNX inference graph as $12$ deterministic \texttt{Conv}--\texttt{Div}--\texttt{Conv}--\texttt{Mul} blocks!
-  \item Comparing classical RL ($15$ iter) vs.\ full KINETIC on our $24$ held-out galaxies (Chapter~\ref{ch:ablation}) proves what Stage 2 adds on top of Stage 1: KINETIC cuts outskirt flux error by $1.7\times$ ($6.332\% \to 3.770\%$), cuts Wald $R_e$ error by $1.46\times$ ($5.57\% \to 3.82\%$), and cuts Wald flux error by $1.75\times$ ($0.484\% \to 0.277\%$).
+  \item Comparing classical RL ($15$ iter) vs.\ full Tri-Band KINETIC (\texttt{SDSS+NUV}) on our $24$ unseen test galaxies (Chapter~\ref{ch:ablation}) proves what Stage 2 adds on top of Stage 1: KINETIC cuts outskirt flux error from $6.332\%$ to $4.866\%$, cuts Wald $R_e$ structural error from $5.57\%$ to \textbf{$4.96\%$} (best overall), cuts Wald flux error by $1.75\times$ ($0.484\% \to 0.277\%$), and surpasses RL on Wald GT PSNR (\textbf{$36.17\text{ dB}$} vs.\ $35.56\text{ dB}$, $+0.61\text{ dB}$).
 \end{itemize}
 \end{workedbox}
 
@@ -83,14 +83,14 @@ In KINETIC's \texttt{KineticNet.\_unrolled\_rl\_deconv} (\texttt{src/model.py}),
 
 In modern Scientific Machine Learning (Gregor \& LeCun, 2010; Monga et al., 2021), \textbf{deep algorithm unrolling} replaces an unregularized iterative solver with a hybrid physical--neural cascade:
 \begin{equation}
-  \hat{x} = \Pi_{\text{flux}}\!\Bigl(\mathcal{T}_{\text{Lupt}}^{-1}\!\bigl(\mathcal{T}_{\text{Lupt}}(x_{\text{RL}}^{(K)}) + \Delta u_\theta(x_{\text{RL}}^{(K)},\, g)\bigr)\Bigr).
+  \hat{x} = \Pi_{\text{flux}}\!\Bigl(\mathcal{T}_{\text{Lupt}}^{-1}\!\bigl(\mathcal{T}_{\text{Lupt}}(x_{\text{RL}}^{(K)}) + \Delta u_\theta(x_{\text{RL}}^{(K)},\, g,\, g_{\text{NUV}})\bigr)\Bigr).
   \label{eq:unrolled_cascade}
 \end{equation}
-From a Bayesian MAP perspective, classical RL solves $\arg\min_{x \ge 0} D_{\text{KL}}(y \| H*x)$ with a flat prior $p(x) \propto 1$. Unrolling $K=12$ physical EM steps followed by a cross-band SPADE neural proximal operator $\Delta u_\theta(\cdot, g)$ acts as a \textbf{learned cross-sensor MAP regularizer} that:
+From a Bayesian MAP perspective, classical RL solves $\arg\min_{x \ge 0} D_{\text{KL}}(y \| H*x)$ with a flat prior $p(x) \propto 1$. Unrolling $K=12$ physical EM steps followed by a Tri-Band SPADE neural proximal operator $\Delta u_\theta(\cdot, g, g_{\text{NUV}})$ acts as a \textbf{learned cross-sensor MAP regularizer} that:
 \begin{enumerate}[leftmargin=1.4em]
   \item Never wastes network capacity re-learning the $31\times 31$ Moffat PSF inverse from scratch (critical when training on $145$ galaxies rather than millions of ImageNet photos).
   \item Starts at exact physical RL deconvolution at Epoch 0 because the final $1\times 1$ convolution \texttt{out\_conv} is zero-initialized ($\Delta u_\theta \equiv 0 \implies \hat{x} \equiv x_{\text{RL}}^{(12)}$).
-  \item Dedicates all $1.1\text{M}$ trainable parameters strictly to \emph{suppressing RL Poisson speckle}, \emph{restoring outer-disk surface brightness}, and \emph{injecting $1.3''$ SDSS structural priors} without violating flux conservation.
+  \item Dedicates all $1.1\text{M}$ trainable parameters strictly to \emph{suppressing RL Poisson speckle}, \emph{restoring outer-disk surface brightness}, and \emph{injecting $1.3''$ SDSS structural priors gated by high-SNR GALEX NUV support} without violating flux conservation.
 \end{enumerate}
 
 \begin{astrobox}[EO Parallel: Unrolled Proximal Networks in Pan-Sharpening \& Hyperspectral Fusion]

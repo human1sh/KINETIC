@@ -28,9 +28,9 @@ During my DST-SERB research on GALEX UV + SDSS optical galaxies at IIA Bengaluru
   - **ORT FP32 (`5.00 MB`):** `159.1 ms` (`6.3 FPS`), `0.0000%` flux drift, `1.21e-07` max abs diff vs. PyTorch (**ACCEPTED**).
   - **ORT INT8 (`1.53 MB`, `3.27×` smaller):** **`141.8 ms` (`7.1 FPS`)**, `0.0001%` flux drift, `+0.02 dB` PSNR drift (**ACCEPTED**).
 - **Reports:** Read the plain-language summary in [REPORT_SIMPLE.md](outputs/reports/REPORT_SIMPLE.md) and the full methodological ablation & failure-mode audit in [REPORT_TECHNICAL.md](outputs/reports/REPORT_TECHNICAL.md).
-- **Learning Guides (`120` pages total, LaTeX + compiled PDFs):**
-  - [KINETIC Feynman-Style Guide (64 pages, PDF)](docs/feynman_guide/KINETIC_Feynman_Guide.pdf) — Zero-jargon intuitive guide from photons to ONNX edge deployment, with hand-worked toy examples, EO twins, and `30` worked exercises.
-  - [KINETIC First-Principles Guide (56 pages, PDF)](docs/first_principles_guide/KINETIC_First_Principles_Guide.pdf) — Graduate-level derivations, formal proofs, full code walkthrough, and a `20`-question TRDDC/Pixxel/GalaxEye interview bank.
+- **Learning Guides (`145` pages total, v2.0 Tri-Band Release, all `7` chronological figures embedded):**
+  - [KINETIC Feynman-Style Guide (77 pages, PDF)](docs/feynman_guide/KINETIC_Feynman_Guide.pdf) — Zero-jargon self-discovery guide from photon counting to Tri-Band ONNX edge deployment, calibrated AB surface brightness / $\Sigma_{\text{SFR}}$, radial `(FUV − r)` population discovery, EO twins, and `33` worked exercises.
+  - [KINETIC First-Principles Guide (68 pages, PDF)](docs/first_principles_guide/KINETIC_First_Principles_Guide.pdf) — Graduate-level derivations (Bregman Poisson KL, $D_4$ orbit UQ, Kennicutt & Evans $\Sigma_{\text{SFR}}$, flat-color invariance), formal proofs, full code walkthrough, and a `22`-question TRDDC/Pixxel/GalaxEye interview bank.
 
 ![KINETIC 4-Panel Restoration](outputs/figures/02_test_galaxies_restoration_panel.png)
 
@@ -87,8 +87,8 @@ make docs          # Recompile both LaTeX learning guides
 ├── configs/default.yaml              # Physics, model, and training configuration
 ├── data/                             # 193 paired GALEX FUV / NUV + SDSS r-band FITS & NPZ tensors
 ├── docs/
-│   ├── feynman_guide/                # 64-page Feynman-Style Guide (.tex + compiled .pdf)
-│   └── first_principles_guide/       # 56-page First-Principles Mathematical Guide (.tex + compiled .pdf)
+│   ├── feynman_guide/                # 77-page Feynman-Style Guide v2.0 (.tex + compiled .pdf)
+│   └── first_principles_guide/       # 68-page First-Principles Mathematical Guide v2.0 (.tex + compiled .pdf)
 ├── src/
 │   ├── fits_inspector.py             # FITS pairing & header audit
 │   ├── wcs_aligner.py                # Poisson-safe FUV/NUV sky sub, TAN WCS alignment, flux rescaling
@@ -100,12 +100,12 @@ make docs          # Recompile both LaTeX learning guides
 │   ├── photometry.py                 # Aperture flux, outskirt flux, R_e sharpening, PSNR/SSIM audit
 │   ├── train.py                      # Full-galaxy training + 5-way real & Wald-protocol evaluation
 │   ├── export_onnx.py                # 3-input Tri-Band ONNX FP32/INT8 export + radiometric drift guardrail
-│   └── visualize.py                  # 5 chronological publication-grade figures (300 DPI)
-├── tests/test_psf_physics.py         # 5/5 passing physics, flux, D4 UQ, Poisson sky & split tests
+│   └── visualize.py                  # 7 chronological publication-grade figures (01_..07_, 300 DPI)
+├── tests/test_psf_physics.py         # 6/6 passing physics, flux, D4 UQ, Poisson sky, color & split tests
 ├── outputs/
 │   ├── checkpoints/kinetic_best.pt
 │   ├── onnx/                         # kinetic_net.onnx (FP32) & kinetic_net_int8.onnx (INT8)
-│   ├── figures/                      # 01_... through 05_... chronological figures (300 DPI)
+│   ├── figures/                      # 01_... through 07_... chronological figures
 │   └── reports/                      # REPORT_SIMPLE.md, REPORT_TECHNICAL.md, JSON/CSV benchmarks
 ├── LICENSE, CITATION.cff, Makefile, pyproject.toml, requirements.txt
 └── main.py

@@ -131,13 +131,14 @@
   {\large
   \textit{Deriving Photon-Counting MCP Statistics, Tangent-Plane WCS Flux Conservation,\\
   Moffat PSF Forward Operators, Unrolled Richardson--Lucy Deconvolution,\\
-  Invertible Luptitude SPADE Architectures, Composite Physics Losses,\\
-  and Radiometrically Guarded ONNX Edge Deployment}}\\[1.3cm]
+  Tri-Band Luptitude SPADE Architectures, Bregman Poisson KL Losses,\\
+  $D_4$ Equivariance Uncertainty, Calibrated AB/$\Sigma_{\text{SFR}}$ Color-Gradient Discovery,\\
+  and Radiometrically Guarded ONNX Edge Deployment}}\\[1.1cm]
 
-  \begin{tcolorbox}[colback=SoftBg,colframe=PrimaryNavy,width=0.90\textwidth]
+  \begin{tcolorbox}[colback=SoftBg,colframe=PrimaryNavy,width=0.92\textwidth]
     \centering
-    \textbf{Sensors:} NASA GALEX FUV ($4.2''$ FWHM Moffat PSF, $1.5''/\text{px}$, MCP) $\leftarrow$ SDSS $r$-band ($1.3''$ FWHM, $0.396''/\text{px}$, CCD)\\
-    \textbf{Catalog:} $193$ Paired Post-Merger \& Control Galaxies ($145$ Train / $24$ Val / $24$ Test; Leak-Free Mass-Stratified)\\
+    \textbf{Tri-Band Sensors:} NASA GALEX FUV ($4.2''$ Moffat PSF, $1.5''/\text{px}$) + GALEX NUV ($5.3''$, high-SNR UV support) $\leftarrow$ SDSS $r$-band ($1.3''$, $0.396''/\text{px}$)\\
+    \textbf{Catalog:} $193$ Morphology-Diverse Archival Galaxies (Post-Mergers, Spirals, Dwarfs \& Quenched Controls; $145$ Train / $24$ Val / $24$ Test)\\
     \textbf{Lineage:} IIA Bengaluru (DST-SERB Radial SFR Profiling) $\cdot$ IUCAA Pune (\texttt{create\_UVIT\_PSF}) $\cdot$ EO/SciML (\texttt{VISTAR}, \texttt{GEOSAR}, \texttt{LUMEN})\\
     \textbf{Repository:} \href{https://github.com/human1sh/KINETIC}{\texttt{github.com/human1sh/KINETIC}}
   \end{tcolorbox}
@@ -145,7 +146,7 @@
   \vfill
   {\Large\textbf{Himanshu Abhay Bhisikar}}\\[0.3cm]
   {\normalsize BS--MS Physics, IISER Pune $\cdot$ Former Researcher, IIA Bengaluru, IUCAA Pune \& IIT Indore}\\[0.6cm]
-  {\small\textcolor{Gray}{Self-Contained Technical Monograph $\cdot$ Version 1.0}}
+  {\small\textcolor{Gray}{Self-Contained Technical Monograph $\cdot$ Version 2.0 (Tri-Band Release)}}
 \end{titlepage}
 
 \tableofcontents
@@ -159,7 +160,8 @@
 \input{chapters/ch05_luptitude_spade_architecture}
 \input{chapters/ch06_composite_physics_loss}
 \input{chapters/ch07_splits_photometry_ablation}
-\input{chapters/ch08_onnx_quantization_guardrails}
+\input{chapters/ch08_calibrated_sfr_and_color_gradients}
+\input{chapters/ch09_onnx_quantization_guardrails}
 
 \appendix
 \input{chapters/appA_proofs}

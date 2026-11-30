@@ -12,13 +12,13 @@ You use \textbf{Self-Supervised Forward-Physics Consistency}! Even though we don
 \]
 and demand that the simulated blurry image $\hat{Y}_{\text{LR}}$ matches the real GALEX observation $Y_{\text{LR}}^{\text{obs}}$ in \textbf{every} physically meaningful way!
 
-\section{The Five Terms of \texttt{KineticPhysicsLoss} (\texttt{src/loss.py})}
+\section{The Five Active Terms of \texttt{KineticPhysicsLoss} (\texttt{src/loss.py})}
 
-A single pixel-wise loss is never enough for an ill-posed inverse problem. In \texttt{src/loss.py}, \texttt{KineticPhysicsLoss} combines four active physics terms (plus an optional coarse-disk term):
+A single pixel-wise loss is never enough for an ill-posed photon-counting inverse problem. In \texttt{src/loss.py}, \texttt{KineticPhysicsLoss} combines five complementary physics terms:
 \[
-  \mathcal{L}_{\text{total}} = \mathcal{L}_{\text{PSF+struct}} + \lambda_{\text{flux}}\,\mathcal{L}_{\text{flux}} + \lambda_{\text{TV}}\,\mathcal{L}_{\text{TV}} + \lambda_{\text{leak}}\,\mathcal{L}_{\text{leak}},
+  \mathcal{L}_{\text{total}} = \mathcal{L}_{\text{PSF+struct}} + \lambda_{\text{poisson}}\,\mathcal{L}_{\text{Poisson}} + \lambda_{\text{flux}}\,\mathcal{L}_{\text{flux}} + \lambda_{\text{TV}}\,\mathcal{L}_{\text{TV}} + \lambda_{\text{leak}}\,\mathcal{L}_{\text{leak}},
 \]
-with tuned weights from \texttt{configs/default.yaml}: $\lambda_{\text{flux}} = 1.0$, $\lambda_{\text{TV}} = 0.0005$, $\lambda_{\text{leak}} = 0.002$, and \texttt{outskirt\_weight} $= 2.0$.
+with tuned weights from \texttt{configs/default.yaml}: $\lambda_{\text{poisson}} = 0.25$, $\lambda_{\text{flux}} = 1.0$, $\lambda_{\text{TV}} = 0.0005$, $\lambda_{\text{leak}} = 0.002$, and \texttt{outskirt\_weight} $= 2.0$.
 
 Let us walk through each term like a physicist:
 
@@ -27,16 +27,28 @@ First, we normalize residuals by the galaxy's peak LR intensity $M = \max(Y_{\te
 \[
   w(i,j) = 1.0 + (2.0 - 1.0)\cdot\left(1 - \frac{Y_{\text{LR}}^{\text{obs}}(i,j)}{M}\right) \in [1.0,\ 2.0].
 \]
-Then we combine weighted $L_1$ (robust to Poisson spikes), weighted $L_2$ (smooth global convergence), and **directional finite-difference structural gradients ($\partial_x, \partial_y$)**:
+Then we combine weighted $L_1$ (robust to Poisson spikes), weighted $L_2$ (smooth global convergence), and \textbf{directional finite-difference structural gradients ($\partial_x, \partial_y$)}:
 \[
   \mathcal{L}_{\text{struct}} = \operatorname{mean}\!\left|\partial_y \hat{Y}_{\text{LR}} - \partial_y Y_{\text{LR}}^{\text{obs}}\right| + \operatorname{mean}\!\left|\partial_x \hat{Y}_{\text{LR}} - \partial_x Y_{\text{LR}}^{\text{obs}}\right|,
 \]
 \[
   \mathcal{L}_{\text{PSF+struct}} = \operatorname{mean}\!\big(w |d|\big) + 0.5\sqrt{\operatorname{mean}\!\big(w d^2\big) + 10^{-8}} + 0.35\,\mathcal{L}_{\text{struct}}.
 \]
-Adding that $0.35\,\mathcal{L}_{\text{struct}}$ term in v5 was a game-changer: matching spatial derivatives $(\partial_x, \partial_y)$ forced the predicted spiral ridges and core slopes to align cleanly with the real GALEX intensity slopes, cutting Wald $R_e$ structural error from $7.91\%$ (v4) all the way down to \textbf{3.82\%} (v5)!
+Matching spatial derivatives $(\partial_x, \partial_y)$ forces the predicted spiral ridges and core slopes to align cleanly with the real GALEX intensity slopes.
 
-\subsection*{2. Global + Outer-Disk ($4''$--$16''$) Radial Annulus Conservation ($\mathcal{L}_{\text{flux}}$)}
+\subsection*{2. Generalized Poisson KL / NLL Forward Divergence ($\mathcal{L}_{\text{Poisson}}$, $\lambda_{\text{poisson}} = 0.25$)}
+Wait---why add a \textbf{Poisson divergence} on top of $L_1 + L_2$? Think back to Chapter~1! Ordinary $L_2$ loss assumes \emph{Gaussian} noise with constant variance $\sigma^2$ everywhere in the image. Real GALEX FUV photon-counting detectors do \textbf{not} have constant variance: in Poisson statistics, the noise variance equals the signal itself ($\operatorname{Var}(K) = \mu$)!
+\begin{itemize}[leftmargin=1.5em]
+  \item A $0.005\text{ cps}$ discrepancy in a blazing bright core ($\mu \gg 1$) is normal Poisson shot noise.
+  \item The exact same $0.005\text{ cps}$ discrepancy in a faint outer disk ($\mu \ll 1$) is a massive physical error!
+\end{itemize}
+To match the true photon-counting likelihood, KINETIC adds the \textbf{Generalized Poisson Kullback--Leibler (KL) Divergence / Negative Log-Likelihood} between the peak-normalized observed LR map $y = \max(Y_{\text{LR}}^{\text{obs}}/M, 0)$ and forward-simulated $\hat{y} = \max(\hat{Y}_{\text{LR}}/M, 0)$:
+\[
+  \mathcal{L}_{\text{Poisson}} = \operatorname{mean}\!\left(\hat{y} - y + y\ln\frac{y + \varepsilon}{\hat{y} + \varepsilon}\right), \qquad \lambda_{\text{poisson}} = 0.25.
+\]
+Check its physics: $\mathcal{L}_{\text{Poisson}} \ge 0$ always, equals exact $0$ if and only if $\hat{y} = y$ everywhere, and naturally penalizes fractional errors in faint photon-starved outskirts far more faithfully than unweighted MSE! Combined with Tri-Band NUV conditioning, this cuts SDSS-Only Wald $R_e$ error by \textbf{1.67$\times$} ($8.28\% \rightarrow \mathbf{4.96\%}$) and achieves the best Wald PSNR (\textbf{36.17 dB})!
+
+\subsection*{3. Global + Outer-Disk ($4''$--$16''$) Radial Annulus Conservation ($\mathcal{L}_{\text{flux}}$)}
 Remember our question at the end of Chapter~7? Even if \emph{total} flux is conserved, a naughty network could steal $30\%$ of the photons from the faint outer disk ($4''$--$16''$) and dump them into the bright inner core ($< 4''$)---keeping global flux error at $0\%$ while completely destroying radial star-formation measurements! (That is literally what happened in v1 when $\lambda_{\text{flux}} = 0$: outer disks collapsed and $\Delta R_e$ went haywire!)
 
 To stop core-to-outskirt photon theft, \texttt{src/loss.py} draws an explicit radial mask $\mathcal{M}_{\text{ann}}$ covering $4.0'' < r \le 16.0''$ on the $25\times 25$ LR grid and penalizes \emph{both} global and outer-disk flux drift:
@@ -74,14 +86,14 @@ To stop core-to-outskirt photon theft, \texttt{src/loss.py} draws an explicit ra
 \label{fig:ch08_annulus}
 \end{figure}
 
-\subsection*{3. Edge-Aware Total Variation ($\mathcal{L}_{\text{TV}}$)}
+\subsection*{4. Edge-Aware Total Variation ($\mathcal{L}_{\text{TV}}$)}
 Ordinary Total Variation ($\sum |\nabla X|$) smooths out noise everywhere---including blunting sharp real spiral arms! KINETIC weights TV \emph{inversely} by the sharp SDSS $r$-band optical gradient:
 \[
   \mathcal{L}_{\text{TV}} = \operatorname{mean}\!\left(e^{-5|\partial_y I_r|}\,|\partial_y \hat{X}_{\text{HR}}|\right) + \operatorname{mean}\!\left(e^{-5|\partial_x I_r|}\,|\partial_x \hat{X}_{\text{HR}}|\right).
 \]
 In empty sky where SDSS is flat ($|\nabla I_r| \approx 0$), $e^{0} = 1$, so TV gently silences Poisson background ringing. Right on top of a crisp spiral arm where $|\nabla I_r|$ is large, $e^{-5|\nabla I_r|} \approx 0$, turning TV \emph{off} so the UV arm stays razor-sharp!
 
-\subsection*{4. Anti-Optical-Leakage Penalty ($\mathcal{L}_{\text{leak}}$)}
+\subsection*{5. Anti-Optical-Leakage Penalty ($\mathcal{L}_{\text{leak}}$)}
 What if an old red galaxy has a huge optical edge ($|\nabla I_r|$ is large), yet the raw UV input is completely flat ($|\nabla X_{\text{init}}| \approx 0$)? \texttt{\_gradient\_leakage\_penalty} computes the excess residual gradient beyond $2\times$ the UV input gradient, multiplied by $|\nabla I_r|$:
 \[
   \mathcal{L}_{\text{leak}} = \operatorname{mean}\!\Big(\max\big(|\nabla \Delta X| - 2|\nabla X_{\text{init}}|,\ 0\big) \cdot |\nabla I_r|\Big).

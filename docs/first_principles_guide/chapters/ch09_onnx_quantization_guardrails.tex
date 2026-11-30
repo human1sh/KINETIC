@@ -1,12 +1,12 @@
-\chapter{ONNX Graph Lowering, INT8 Quantization Bounds, and Radiometric Guardrails}
+\chapter{3-Input Tri-Band ONNX Lowering, INT8 Quantization Bounds, and Radiometric Guardrails}
 \label{ch:onnx}
 
 \section{ONNX Opset-18 Graph Lowering and Constant Folding}
 
-Operational scientific pipelines---whether processing millions of archival galaxy cutouts on CPU clusters or running onboard satellite edge inference---require decoupling trained physics models from the PyTorch runtime. In \texttt{src/export\_onnx.py}, KINETIC exports the full 3-stage \texttt{KineticNet} (including all $12$ unrolled Richardson--Lucy steps, the exact elementary Luptitude bijection, the dual-branch SPADE U-Net, and the Stage-3 flux-conservation projection) to a single self-contained ONNX opset-18 graph (\texttt{kinetic\_net.onnx}):
+Operational scientific pipelines---whether processing millions of archival galaxy cutouts on CPU clusters or running onboard satellite edge inference---require decoupling trained physics models from the PyTorch runtime. In \texttt{src/export\_onnx.py}, KINETIC exports the full 3-stage, \textbf{3-input Tri-Band} \texttt{KineticNet}---taking \texttt{(fuv\_hr\_init, sdr\_hr\_norm, nuv\_hr\_norm)} and embedding all $12$ unrolled Richardson--Lucy steps, the exact elementary Luptitude bijection, the 4-channel Tri-Band SPADE U-Net, and the Stage-3 flux-conservation projection---into a single self-contained ONNX opset-18 graph (\texttt{kinetic\_net.onnx}):
 \begin{itemize}[leftmargin=1.4em]
   \item \textbf{Constant Folding (\texttt{do\_constant\_folding=True}):} The fixed $31\times 31$ Moffat PSF buffer $H$, its spatial adjoint $H^\top$, and the $3\times 3$ Sobel filters $S_x, S_y$ are folded directly into static graph initializers.
-  \item \textbf{Dynamic Spatial Axes:} Declaring \texttt{batch}, \texttt{height}, and \texttt{width} as dynamic axes permits inference on arbitrary cutout sizes (provided $H, W$ are divisible by $4$ for the 2-level encoder pooling).
+  \item \textbf{Dynamic Spatial Axes:} Declaring \texttt{batch}, \texttt{height}, and \texttt{width} as dynamic axes across all three input tensors permits inference on arbitrary cutout sizes (provided $H, W$ are divisible by $4$ for the 2-level encoder pooling).
   \item \textbf{Zero Custom Ops:} Because Chapter~\ref{ch:architecture} reparameterized $\operatorname{asinh}(z) = \ln(z + \sqrt{z^2+1})$ and $\sinh(u) = \frac{1}{2}(e^u - e^{-u})$, the exported graph uses exclusively standard opset-18 operators (\texttt{Conv}, \texttt{GroupNormalization}, \texttt{Sigmoid}, \texttt{Mul}, \texttt{Tanh}, \texttt{Log}, \texttt{Sqrt}, \texttt{Exp}, \texttt{ReduceSum}, \texttt{Div}).
 \end{itemize}
 
@@ -29,18 +29,18 @@ Across a convolutional layer with $N_{\text{fan}} = C_{\text{in}} k^2$ weights a
 
 \section{Radiometric Drift Propagation Through Stage 3 ($\Pi_{\text{flux}}$)}
 
-Why does INT8 quantization---which routinely causes $1\%$--$5\%$ radiometric bias in unconstrained super-resolution networks---incur only \textbf{$0.0002\%$ global flux drift} in KINETIC?
+Why does INT8 quantization---which routinely causes $1\%$--$5\%$ radiometric bias in unconstrained super-resolution networks---incur only \textbf{$0.0001\%$ global flux drift} in Tri-Band KINETIC?
 
 The answer lies in the exact physics of Stages 1--3:
 \begin{enumerate}[leftmargin=1.4em]
   \item \textbf{Stage 1 (Unrolled RL)} remains in FP32 and executes exact Moffat convolutions, preserving the $4.2''$ physical warm start without quantization noise.
-  \item \textbf{Stage 2 (Luptitude Residual)} bounds quantization perturbations $\delta(\Delta u)$ inside the smooth $\tanh$ saturation envelope ($|\Delta u| \le 0.45$). Even a layerwise weight perturbation of $\sim 10^{-3}$ produces a tiny Luptitude shift $|\delta u| \sim 10^{-4}$, translating to $\max |\hat{x}_{\text{INT8}} - \hat{x}_{\text{FP32}}| = 1.65 \times 10^{-4}\text{ cps}/\text{px}$.
+  \item \textbf{Stage 2 (Luptitude Residual)} bounds quantization perturbations $\delta(\Delta u)$ inside the smooth $\tanh$ saturation envelope ($|\Delta u| \le 0.45$). Even a layerwise weight perturbation of $\sim 10^{-3}$ produces a tiny Luptitude shift $|\delta u| \sim 10^{-4}$, translating to $\max |\hat{x}_{\text{INT8}} - \hat{x}_{\text{FP32}}| = 3.16 \times 10^{-4}\text{ cps}/\text{px}$.
   \item \textbf{Stage 3 ($\Pi_{\text{flux}}$)} executes in FP32 at the output of the graph! Any global multiplicative bias introduced by INT8 weight rounding in the U-Net is \emph{analytically divided out} by the projection $\hat{x} = \tilde{x} \cdot (F_{\text{target}} / \sum \tilde{x})$, mathematically guaranteeing near-zero global flux drift!
 \end{enumerate}
 
-\section{Explicit Radiometric Drift Guardrail and CPU Latency Benchmark}
+\section{Explicit Radiometric Drift Guardrail and 3-Input CPU Benchmark}
 
-Rather than blindly accepting a quantized model based on file size, \texttt{src/export\_onnx.py} audits every exported runtime across all $24$ held-out test galaxies against an explicit \textbf{radiometric drift guardrail}:
+Rather than blindly accepting a quantized model based on file size, \texttt{src/export\_onnx.py} audits every exported runtime across all $24$ unseen held-out test galaxies against an explicit \textbf{radiometric drift guardrail}:
 \begin{equation}
   \text{ACCEPT} \;\Longleftrightarrow\;
   \bigl|\text{FE}_{\text{global}}^{\text{quant}} - \text{FE}_{\text{global}}^{\text{FP32}}\bigr| \le 0.5\%
@@ -53,7 +53,7 @@ If a quantized model breaches any threshold, the pipeline automatically rejects 
 
 \begin{table}[H]
 \centering
-\caption{Apples-to-Apples CPU Deployment Benchmark ($100\times 100$ Full Galaxy, $10$ Warmup + $60$ Timed Runs, Audited on All $24$ Held-Out Test Galaxies).}
+\caption{Apples-to-Apples 3-Input Tri-Band CPU Deployment Benchmark ($100\times 100$ Full Galaxy, \texttt{opset=18}, Audited on All $24$ Unseen Test Galaxies).}
 \label{tab:onnx_bench}
 \scriptsize
 \renewcommand{\arraystretch}{1.22}
@@ -62,24 +62,24 @@ If a quantized model breaches any threshold, the pipeline automatically rejects 
 \textbf{Runtime / Precision} & \textbf{Size} & \textbf{Mean} & \textbf{p95} & \textbf{FPS} & \textbf{Max Diff} & \textbf{Glob FE} & \textbf{Flux Drift} & \textbf{Fwd PSNR} & \textbf{Guardrail} \\
  & (MB) & (ms) & (ms) & & & (\%) & (\%) & (dB) & \\
 \midrule
-PyTorch FP32 (\texttt{.pt}) & 4.94 & 61.15 & 87.77 & 16.35 & baseline & 0.392\% & baseline & 25.65 & baseline \\
-\textbf{ONNX Runtime FP32} & 5.00 & \textbf{60.99} & \textbf{86.47} & \textbf{16.40} & $1.16\times 10^{-7}$ & \textbf{0.392\%} & \textbf{0.0000\%} & \textbf{25.65} & \textbf{ACCEPTED (Rec. CPU)} \\
-\textbf{ONNX Runtime INT8} & \textbf{1.53} & 116.65 & 142.70 & 8.57 & $1.65\times 10^{-4}$ & \textbf{0.392\%} & \textbf{0.0002\%} & \textbf{25.66} & \textbf{ACCEPTED ($3.27\times$ Compact)} \\
+PyTorch FP32 (\texttt{.pt}) & 4.95 & \textbf{96.61} & \textbf{202.66} & \textbf{10.35} & baseline & 0.361\% & baseline & 25.57 & baseline \\
+\textbf{ONNX Runtime FP32} & 5.00 & 159.07 & 268.90 & 6.29 & $1.21\times 10^{-7}$ & \textbf{0.361\%} & \textbf{0.0000\%} & 25.57 & \textbf{ACCEPTED} \\
+\textbf{ONNX Runtime INT8} & \textbf{1.53} & 141.75 & 261.00 & 7.05 & $3.16\times 10^{-4}$ & \textbf{0.361\%} & \textbf{0.0001\%} & \textbf{25.59} & \textbf{ACCEPTED ($3.27\times$ Compact, Faster ORT)} \\
 \bottomrule
 \end{tabularx}
 \end{table}
 
-\begin{pitfallbox}[Hardware-Aware Latency Analysis: Why Dynamic INT8 Is Slower Than FP32 on Non-VNNI CPUs]
-Notice an essential systems-engineering finding in Table~\ref{tab:onnx_bench}: while dynamic INT8 compresses disk footprint by \textbf{$3.27\times$} ($5.00\text{ MB} \to 1.53\text{ MB}$) with virtually zero radiometric drift ($0.0002\%$ flux drift, $+0.01\text{ dB}$ PSNR drift), its mean CPU latency increases from $60.99\text{ ms}$ ($16.40\text{ FPS}$) to $116.65\text{ ms}$ ($8.57\text{ FPS}$). Why?
+\begin{pitfallbox}[Hardware-Aware Runtime Analysis: Why ORT INT8 Beats ORT FP32 on the Tri-Band Graph]
+Table~\ref{tab:onnx_bench} highlights two crucial systems-engineering insights:
 \begin{itemize}[leftmargin=1.4em]
-  \item On x86 CPUs lacking hardware AVX-512 VNNI (\texttt{VPDPBUSD}) or ARM NEON \texttt{SDOT} instructions, ONNX Runtime's \texttt{ConvInteger} dynamic-quantization kernels must execute runtime FP32$\to$UINT8 activation quantization, integer accumulation, and UINT8$\to$FP32 dequantization at every convolutional block, incurring overhead that outweighs FP32 AVX2 FMA throughput on lightweight $32$-channel networks.
-  \item \textbf{Deployment Recommendation:} Deploy \textbf{ONNX Runtime FP32} ($60.99\text{ ms}$, $16.40\text{ FPS}$, $0.0000\%$ drift) on standard x86 CPUs, and deploy \textbf{ONNX Runtime INT8} ($1.53\text{ MB}$, $0.0002\%$ drift) on flash-constrained satellite/edge accelerators (ARM Cortex-A with \texttt{SDOT}, Intel VNNI, or Qualcomm Hexagon DSPs).
+  \item \textbf{ORT INT8 ($141.75\text{ ms}$, $7.05\text{ FPS}$) is both $3.27\times$ more compact ($1.53\text{ MB}$ vs.\ $5.00\text{ MB}$) \emph{and} faster than ORT FP32 ($159.07\text{ ms}$, $6.29\text{ FPS}$):} With the expanded 4-channel Tri-Band SPADE encoder, reduced L2/L3 cache pressure from 8-bit weights outweighs dynamic activation-quantization overhead inside ONNX Runtime, while Stage 3 ($\Pi_{\text{flux}}$) holds global flux drift to $0.0001\%$ and PSNR drift to $+0.02\text{ dB}$ ($25.59$ vs.\ $25.57\text{ dB}$).
+  \item \textbf{PyTorch FP32 ($96.61\text{ ms}$, $10.35\text{ FPS}$) vs.\ ORT:} On multi-core desktop CPUs, PyTorch leverages aggressive oneDNN/MKL thread-pool fusion across the $12$ unrolled $31\times 31$ Moffat convolutions, whereas standalone ONNX Runtime INT8 eliminates the heavy PyTorch dependency completely for flash-constrained edge/satellite payloads (ARM Cortex-A with \texttt{SDOT}, Intel VNNI, or Qualcomm Hexagon DSPs).
 \end{itemize}
 \end{pitfallbox}
 
 \begin{figure}[H]
   \centering
   \includegraphics[width=0.95\textwidth]{../../outputs/figures/05_onnx_latency_benchmark.png}
-  \caption{CPU latency, model footprint, and radiometric drift guardrail comparison across PyTorch FP32, ONNX Runtime FP32, and ONNX Runtime INT8 on $100\times 100$ galaxy cutouts.}
+  \caption{3-input Tri-Band CPU latency, model footprint, and radiometric drift guardrail comparison across PyTorch FP32, ONNX Runtime FP32, and ONNX Runtime INT8 on $100\times 100$ galaxy cutouts.}
   \label{fig:onnx_bench}
 \end{figure}

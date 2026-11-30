@@ -31,7 +31,7 @@ This realization birthed \textbf{Physics-Unrolled \texttt{KineticNet}} (v4 and v
   \node[stage,fill=ToyBg,draw=ToyGreen] (s3) at (8.8,0) {Stage 3: Exact Physics\\Differentiable Flux\\Conservation Layer\\($\sum \hat{X} \equiv \sum X_{\text{init}}$)};
 
   \node[font=\scriptsize\bfseries,AstroPurple] (in1) at (0,1.45) {\texttt{fuv\_hr\_init} ($100\times 100$)};
-  \node[font=\scriptsize\bfseries,AccentTeal] (in2) at (4.4,1.45) {\texttt{sdr\_hr\_norm} ($1.3''$ guide)};
+  \node[font=\scriptsize\bfseries,AccentTeal] (in2) at (4.4,1.45) {\texttt{sdr\_hr\_norm} + \texttt{nuv\_hr\_norm}};
   \node[font=\scriptsize\bfseries,ToyGreen] (out) at (8.8,-1.5) {\texttt{fuv\_hr\_pred} (Exact CPS Flux)};
 
   \draw[arr,AstroPurple] (in1) -- (s1);
@@ -54,10 +54,10 @@ Given the non-negative HR initialization $X_{\text{pos}} = \max(X_{\text{init}},
 \]
 Notice a clever engineering detail in \texttt{src/model.py} (line 133): because the Moffat PSF kernel is fixed known physics (not learned weights), we wrap Stage~1 in \texttt{with torch.no\_grad():}. That means \textbf{zero extra backpropagation memory or compute cost}, while still exporting cleanly as a deterministic tensor graph inside ONNX!
 
-\subsection*{Stage 2: Bounded $\pm 0.45$ Luptitude SPADE U-Net}
-Stage~2 transforms $X_{\text{RL}} = X^{(12)}$ into Luptitude space $u_{\text{in}} = \operatorname{asinh}(X_{\text{RL}} / s)$, applies the Dual-Branch SPADE U-Net, and predicts a tightly bounded residual:
+\subsection*{Stage 2: Bounded $\pm 0.45$ Luptitude Tri-Band SPADE U-Net}
+Stage~2 transforms $X_{\text{RL}} = X^{(12)}$ into Luptitude space $u_{\text{in}} = \operatorname{asinh}(X_{\text{RL}} / s)$, applies the Tri-Band Dual-Branch SPADE U-Net conditioned on $(I_r, \partial_x I_r, \partial_y I_r, I_{\text{NUV}})$, and predicts a tightly bounded residual:
 \[
-  u_{\text{out}} = \max\!\Big(u_{\text{in}} + 0.45\tanh(\text{U-Net}(u_{\text{in}},\, I_r)),\; 0\Big), \qquad \tilde{X} = s \cdot \sinh(u_{\text{out}}).
+  u_{\text{out}} = \max\!\Big(u_{\text{in}} + 0.45\tanh(\text{U-Net}(u_{\text{in}},\, I_r,\, I_{\text{NUV}})),\; 0\Big), \qquad \tilde{X} = s \cdot \sinh(u_{\text{out}}).
 \]
 Because \texttt{out\_conv} is zero-initialized, at Epoch~0 before a single gradient step, \texttt{KineticNet} is \textbf{already as good as 12-step Richardson--Lucy}! Training only ever \emph{improves} upon classical physics!
 
@@ -87,8 +87,29 @@ Now Stage~3 computes the scale factor $\alpha = F_{\text{obs}} / \sum \tilde{X} 
 \[
   X_{\text{pred}} = 0.80 \times \tilde{X} = \begin{pmatrix} 9.6 & 3.2 \\ 3.2 & 4.0 \end{pmatrix} \quad\Longrightarrow\quad \sum X_{\text{pred}} = 9.6 + 3.2 + 3.2 + 4.0 = \mathbf{20.0\text{ cps}}!
 \]
-Wait---if Stage~3 guarantees exact conservation on the HR grid, why is our reported Real Global Flux Error $0.392\%$ instead of $0.000\%$? Because our evaluation measures flux error \textbf{after} applying the $31\times 31$ Moffat PSF + $4\times$ downsampling operator on the $25\times 25$ LR grid (where tiny border reflection effects at the edge of the $39.60''$ FOV account for $\sim 0.39\%$, still $5.1\times$ better than our $2\%$ scientific target!).
+Wait---if Stage~3 guarantees exact conservation on the HR grid, why is our reported Real Global Flux Error $0.366\%$ instead of $0.000\%$? Because our evaluation measures flux error \textbf{after} applying the $31\times 31$ Moffat PSF + $4\times$ downsampling operator on the $25\times 25$ LR grid (where tiny border reflection effects at the edge of the $39.60''$ FOV account for $\sim 0.37\%$, still $5.5\times$ better than our $2\%$ scientific target!).
 \end{toybox}
+
+\section{Exact $D_4$ Equivariance Uncertainty Quantification (\texttt{predict\_with\_d4\_uncertainty})}
+
+In real science, a point prediction without an error bar is only half a measurement! If KINETIC predicts a bright star-forming knot in a galaxy's outer disk, an astrophysicist immediately asks: \emph{``How confident is the model in that pixel---is it $\pm 2\%$ or $\pm 40\%$?''}
+
+Remember the 8-element dihedral symmetry group $D_4 = \{g_1, \dots, g_8\}$ from Chapter~5? Because a galaxy's true physics does not care whether North is up, left, down, or mirrored, we can turn $D_4$ into a \textbf{calibration-free, exact epistemic uncertainty estimator} (\texttt{predict\_with\_d4\_uncertainty} in \texttt{src/model.py}):
+\begin{enumerate}[leftmargin=1.5em]
+  \item Transform all three inputs $(X_{\text{init}}, I_r, I_{\text{NUV}})$ by each symmetry $g_k \in D_4$ ($k = 1, \dots, 8$).
+  \item Run \texttt{KineticNet} on each rotated/flipped galaxy to obtain $\hat{X}^{(k)} = f_\theta(g_k(X_{\text{init}}, I_r, I_{\text{NUV}}))$.
+  \item Apply the exact inverse symmetry $g_k^{-1}$ to align all 8 predictions back onto the original sky orientation: $\tilde{X}^{(k)} = g_k^{-1}(\hat{X}^{(k)})$.
+  \item Compute the pixel-wise ensemble mean and $\pm 1\sigma$ standard deviation:
+  \[
+    \mu_{\text{D4}}(x,y) = \frac{1}{8}\sum_{k=1}^{8} \tilde{X}^{(k)}(x,y), \qquad \sigma_{\text{D4}}(x,y) = \sqrt{\frac{1}{8}\sum_{k=1}^{8} \left(\tilde{X}^{(k)}(x,y) - \mu_{\text{D4}}(x,y)\right)^2}.
+  \]
+\end{enumerate}
+
+\begin{plainbox}[In Plain English: Turning the Painting Upside-Down to Check Your Confidence]
+Imagine asking an expert art restorer to sharpen a blurry photograph 8 times---once right-side up, once sideways, once upside-down, once in a mirror. Wherever the underlying physical signal is rock-solid, all 8 restorations agree almost identically ($\sigma_{\text{D4}}$ is tiny). Wherever the model is guessing in a faint, noisy corner, the 8 orientations disagree slightly, automatically raising $\sigma_{\text{D4}}$! No extra training, no fragile dropout tuning, and zero extra parameters!
+\end{plainbox}
+
+Across all \textbf{24 unseen test galaxies}, this $D_4$ symmetry ensemble yields a clean, well-behaved relative epistemic uncertainty of \textbf{mean $5.27\%$ (range $2.47\%$--$7.21\%$)} and powers the shaded $\pm 1\sigma$ confidence bands on every radial surface-brightness and star-formation profile in Chapters~9 and~10!
 
 \begin{eobox}[Earth Observation Twin: Physics-Unrolled Pan-Sharpening \& Energy-Conserving Layers]
 In Earth Observation, this exact paradigm is called \textbf{Deep Algorithm Unrolling} (e.g., unrolling proximal gradient descent or ISTA for hyperspectral super-resolution and SAR despeckling). Embedding a hard \textbf{radiometric projection layer} at the end of an EO pan-sharpening network guarantees that every $4\times 4$ block of sharpened $10\text{ m}$ pixels averages back to the exact observed $40\text{ m}$ coarse reflectance---making the output legally and scientifically usable for carbon accounting and crop yield modeling!
@@ -96,7 +117,7 @@ In Earth Observation, this exact paradigm is called \textbf{Deep Algorithm Unrol
 
 \begin{checkbox}[Test Yourself in 60 Seconds]
 \begin{enumerate}[leftmargin=1.5em]
-  \item Why did v4/v5 Physics-Unrolled \texttt{KineticNet} jump from $31.77\text{ dB}$ (v3 pure U-Net) to $35.45\text{ dB}$ Wald PSNR?
+  \item Why did Physics-Unrolled Tri-Band \texttt{KineticNet} jump from $31.77\text{ dB}$ (v3 pure U-Net) to $36.17\text{ dB}$ Wald PSNR?
   \item Why is Stage~1 wrapped in \texttt{with torch.no\_grad():} during training?
   \item Does Stage~3 guarantee that the \textbf{outer-disk ($4''$--$16''$) annulus flux} is automatically conserved too, or do we still need a loss term for that?
 \end{enumerate}

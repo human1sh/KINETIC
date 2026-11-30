@@ -109,19 +109,21 @@ Note a subtle edge case: if $\lambda_{\text{sky}}$ is extremely small ($\lambda 
 
 \section{Full 193-Galaxy Exposure and SNR Catalog Audit}
 
-Before any model training, \texttt{src/fits\_inspector.py} and our dataset audit verify the physical integrity of all $193$ paired GALEX FUV + SDSS $r$-band (+ GALEX NUV) post-merger and control galaxies:
+Before any model training, \texttt{src/fits\_inspector.py} and our dataset audit verify the physical integrity of all $193$ morphology-diverse archival galaxies (post-mergers, spirals, dwarfs, and quenched control galaxies) with complete Tri-Band GALEX FUV + GALEX NUV + SDSS $r$-band coverage:
 
 \begin{table}[H]
 \centering
-\caption{Physical Integrity and Exposure Audit of the 193-Galaxy KINETIC Catalog.}
+\caption{Physical Integrity and Exposure Audit of the 193-Galaxy Tri-Band KINETIC Catalog.}
 \renewcommand{\arraystretch}{1.15}
 \begin{tabularx}{\textwidth}{l l X}
 \toprule
 \textbf{Audit Metric} & \textbf{Observed Value} & \textbf{Physical Interpretation} \\
 \midrule
-Total Paired Galaxies & $193$ unique objects & Complete FUV + SDSS $r$-band (+ NUV staged) coverage \\
+Total Paired Galaxies & $193$ unique objects & Complete Tri-Band FUV + NUV + SDSS $r$-band coverage (post-mergers, spirals, dwarfs, quenched controls) \\
 FUV \texttt{EXPTIME} Range & $90.0\text{ s}$ -- $30{,}867.3\text{ s}$ & Spans shallow AIS ($90\text{ s}$) to ultra-deep DIS ($>30\text{ ks}$) \\
 Median FUV \texttt{EXPTIME} & $214.1\text{ s}$ & Dominantly low-count Poisson regime ($85\%$--$96\%$ sky zeros) \\
+NUV \texttt{EXPTIME} Range & $90.0\text{ s}$ -- $38{,}545.7\text{ s}$ & High-SNR near-UV support band ($1771$--$2831\text{ \AA}$, $\sim 5.3''$ PSF) \\
+Median NUV \texttt{EXPTIME} & $302.0\text{ s}$ & Deeper integration \& higher throughput than FUV; ideal UV support prior \\
 Zero-Exposure Frames & $0 / 193$ ($0.0\%$) & Every frame carries valid positive integration time \\
 Negative-Flux Frames & $0 / 193$ ($0.0\%$) & Verified after \texttt{photon\_counting=True} sky fix \\
 High-SNR Detections & $191 / 193$ ($99.0\%$) & Central-aperture $\text{peak SNR} \ge 4.8$ \\

@@ -1,6 +1,6 @@
 \chapter{Complete Worked Answer Key (60-Second Self-Checks)}
 
-Here are complete, step-by-step worked answers to every \emph{Test Yourself in 60 Seconds} box across Chapters~1--10.
+Here are complete, step-by-step worked answers to every \emph{Test Yourself in 60 Seconds} box across Chapters~1--11.
 
 \section*{Chapter 1: Photons, Detectors \& Poisson Statistics}
 \begin{enumerate}[leftmargin=1.5em]
@@ -44,9 +44,9 @@ Here are complete, step-by-step worked answers to every \emph{Test Yourself in 6
   \item \textbf{Why \texttt{GroupNorm} instead of \texttt{BatchNorm}?} With scientific batch sizes of $8$ full galaxies, BatchNorm batch statistics are noisy and shift between training and inference; GroupNorm normalizes channel groups independently per galaxy, making it completely batch-size invariant.
 \end{enumerate}
 
-\section*{Chapter 7: Physics Unrolling \& Differentiable Flux Layer}
+\section*{Chapter 7: Physics Unrolling, Flux Layer \& $D_4$ Uncertainty}
 \begin{enumerate}[leftmargin=1.5em]
-  \item \textbf{Why did v4/v5 jump from $31.77 \rightarrow 35.45\text{ dB}$?} Because Stage~1 hands the U-Net an exact 12-step Moffat RL deconvolution for free, so the 1.1M-parameter network no longer wastes its limited 145-galaxy training set trying to re-learn $31\times 31$ PSF inversion from scratch.
+  \item \textbf{Why did Tri-Band \texttt{KineticNet} jump from $31.77 \rightarrow 36.17\text{ dB}$?} Because Stage~1 hands the U-Net an exact 12-step Moffat RL deconvolution for free, so the 1.1M-parameter network no longer wastes its limited 145-galaxy training set trying to re-learn $31\times 31$ PSF inversion from scratch, and focuses on Tri-Band SPADE refinement!
   \item \textbf{Why wrap Stage~1 in \texttt{with torch.no\_grad():}?} The $31\times 31$ Moffat PSF kernel is fixed known physics with zero learnable parameters. Skipping autograd through the 12 RL iterations saves massive GPU/CPU memory and compute while keeping the exact same forward math.
   \item \textbf{Does Stage~3 automatically conserve outer-disk ($4''$--$16''$) flux?} No! Stage~3 only guarantees \emph{global} total flux conservation. A model could still steal flux from the $4''$--$16''$ outer disk and put it in the $<4''$ core---which is why Chapter~8 adds an explicit $1.5\times$ weighted $4''$--$16''$ annulus flux loss!
 \end{enumerate}
@@ -58,16 +58,23 @@ Here are complete, step-by-step worked answers to every \emph{Test Yourself in 6
   \item \textbf{Why call \texttt{dy\_guide.detach()}?} Because \texttt{sdr\_hr\_norm} is a fixed input image, not a learnable parameter; detaching it explicitly ensures clean, unnecessary-graph-free weighting in PyTorch autograd.
 \end{enumerate}
 
-\section*{Chapter 9: Photometry, Wald Protocol \& Ablations}
+\section*{Chapter 9: Photometry, Wald Protocol \& 5-Way Ablation}
 \begin{enumerate}[leftmargin=1.5em]
-  \item \textbf{Why is Bicubic's $\Delta R_e$ negative ($-1.76\%$)?} Because bicubic interpolation smooths the galaxy slightly further, making $R_e^{\text{pred}} > R_e^{\text{init}}$ (wider/blurrier), whereas KINETIC pulls PSF-scattered light back inward ($R_e^{\text{pred}} < R_e^{\text{init}}$, giving $+28.56\%$ positive sharpening).
-  \item \textbf{Why run the No-Guide ablation?} To prove quantitatively that the $1.3''$ SDSS $r$-band guide is genuinely helping (and not just along for the ride!). Indeed, SDSS guidance improved Global FE ($0.399\% \rightarrow 0.392\%$), Outskirt FE ($4.098\% \rightarrow 3.770\%$), Real Fwd PSNR ($25.63 \rightarrow 25.65\text{ dB}$), and Wald $R_e$ error ($4.13\% \rightarrow 3.82\%$).
+  \item \textbf{Why is Bicubic's $\Delta R_e$ negative ($-1.76\%$)?} Because bicubic interpolation smooths the galaxy slightly further, making $R_e^{\text{pred}} > R_e^{\text{init}}$ (wider/blurrier), whereas Tri-Band KINETIC pulls PSF-scattered light back inward ($R_e^{\text{pred}} < R_e^{\text{init}}$, giving $+29.05\%$ positive sharpening across $24/24$ unseen galaxies).
+  \item \textbf{Why did SDSS-Only hurt Wald $R_e$ error ($6.41\% \rightarrow 8.28\%$), and how did NUV cut it $1.67\times$ to $4.96\%$?} SDSS $r$-band traces old red stellar mass/bulges rather than young $<100\text{ Myr}$ O/B stars, so conditioning on $r$-band alone gave SPADE no UV-native signal to distinguish active star-forming arms from quenched red bulges. Adding high-SNR GALEX NUV ($5.3''$, $1771$--$2831\,\text{\AA}$) acted as a UV-activity filter, cutting Wald $R_e$ error $1.67\times$ down to $4.96\%$ and achieving the best Wald PSNR ($36.17\text{ dB}$)!
   \item \textbf{Why keep \texttt{gal\_189} and \texttt{gal\_111}?} They are real, optically bright but UV-quenched galaxies that serve as honest anti-hallucination stress tests---proving KINETIC does not invent fake UV star formation from bright optical bulges.
 \end{enumerate}
 
-\section*{Chapter 10: ONNX Export, Quantization \& Edge Guardrails}
+\section*{Chapter 10: Radial Color, UV Excess \& The PSF-Bias Illusion}
 \begin{enumerate}[leftmargin=1.5em]
-  \item \textbf{Why replace \texttt{asinh} with $\ln(x + \sqrt{x^2 + 1})$?} Because elementary \texttt{Log}, \texttt{Sqrt}, and \texttt{Exp} operators are universally supported across all ONNX runtimes and INT8 quantizers, guaranteeing exact opset-18 export ($1.16\times 10^{-7}$ max diff vs.\ PyTorch).
-  \item \textbf{Why did INT8 Flux Drift stay at $0.0002\%$?} Because Stage~3's differentiable flux-conservation renormalization sits at the very end of the graph in FP32, mathematically snapping total integrated flux right back to the observed input flux even after Stage~2 weights are quantized to 8 bits!
-  \item \textbf{When to pick FP32 vs.\ INT8 ONNX?} Pick \textbf{ORT FP32} ($5.00\text{ MB}$, $60.99\text{ ms}$, $16.40\text{ FPS}$) for fastest desktop/server CPU throughput; pick \textbf{ORT INT8} ($1.53\text{ MB}$, $3.27\times$ smaller, $0.0002\%$ flux drift) when deploying to storage- or downlink-constrained edge/satellite payloads!
+  \item \textbf{Why does $\Delta(\text{FUV}-r) = (\text{FUV}-r)_{\text{outer}} - (\text{FUV}-r)_{\text{inner}} > 0$ mean a central starburst?} Because astronomical magnitudes are inverted (smaller = brighter/bluer)! If $(\text{FUV}-r)_{\text{inner}}$ is \emph{smaller} (bluer, more UV per unit optical light) than $(\text{FUV}-r)_{\text{outer}}$, then $(\text{outer} - \text{inner})$ is \textbf{positive}, signifying enhanced central star formation!
+  \item \textbf{Values for a flat-color galaxy:} When $f_{\text{FUV}}(r) \equiv f_r(r)$ at every radius, $R_{\text{UV/opt}}(r) = f_{\text{FUV}}(r)/f_r(r) \equiv \mathbf{1.0}$ and $\Delta f(r) = f_{\text{FUV}}(r) - f_r(r) \equiv \mathbf{0.0}$ identically (verified by \texttt{test\_uv\_optical\_radial\_diagnostics\_flat\_color\_invariance}).
+  \item \textbf{Why is recovering $11/24$ ($46\%$) $\Delta > 0$ AND preserving $13/24$ ($54\%$) $\Delta < 0$ stronger proof of honesty?} If the model were blindly copying SDSS optical cores into FUV, it would erase real inside-out quenching and collapse every galaxy toward $\Delta \ge 0$. Preserving both populations proves KINETIC removes the $-1.01\text{ mag}$ PSF-mismatch bias while respecting each galaxy's true UV astrophysics!
+\end{enumerate}
+
+\section*{Chapter 11: ONNX Export, Quantization \& Edge Guardrails}
+\begin{enumerate}[leftmargin=1.5em]
+  \item \textbf{Why replace \texttt{asinh} with $\ln(x + \sqrt{x^2 + 1})$?} Because elementary \texttt{Log}, \texttt{Sqrt}, and \texttt{Exp} operators are universally supported across all ONNX runtimes and INT8 quantizers, guaranteeing exact 3-input opset-18 export ($1.21\times 10^{-7}$ max diff vs.\ PyTorch).
+  \item \textbf{Why did INT8 Flux Drift stay at $0.0001\%$?} Because Stage~3's differentiable flux-conservation renormalization sits at the very end of the graph in FP32, mathematically snapping total integrated flux right back to the observed input flux even after Stage~2 weights are quantized to 8 bits!
+  \item \textbf{When to pick PyTorch FP32, ORT FP32, or ORT INT8?} Pick \textbf{PyTorch FP32} ($4.95\text{ MB}$, $96.61\text{ ms}$, $10.35\text{ FPS}$) for interactive research in Python; pick \textbf{ORT INT8} ($1.53\text{ MB}$, $3.27\times$ smaller, $141.75\text{ ms}$, $7.05\text{ FPS}$, $0.0001\%$ flux drift) for standalone C++/edge/satellite deployment (it beats ORT FP32 on \emph{both} size and speed!); and pick \textbf{ORT FP32} ($5.00\text{ MB}$, $159.07\text{ ms}$, $6.29\text{ FPS}$, $1.21\times 10^{-7}$ max diff) when bit-exact FP32 parity without PyTorch is required!
 \end{enumerate}

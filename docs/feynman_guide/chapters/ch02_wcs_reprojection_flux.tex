@@ -2,9 +2,9 @@
 
 \section{The Story: You Cannot Compare Two Telescopes Until Their Pixels Agree}
 
-Once we have clean, sky-subtracted GALEX FUV and SDSS $r$-band cutouts, we face our next physical hurdle: \textbf{the two telescopes do not share the same pixel grid!}
+Once we have clean, sky-subtracted GALEX FUV, GALEX NUV, and SDSS $r$-band cutouts, we face our next physical hurdle: \textbf{the telescopes do not share the same pixel grid!}
 \begin{itemize}[leftmargin=1.5em]
-  \item The GALEX FUV cutout might be rotated slightly relative to North, centered at a slightly shifted sub-pixel coordinate, and sampled at $1.5''/\text{px}$ ($\sim 27\times 27$ pixels).
+  \item The GALEX FUV and NUV cutouts might be rotated slightly relative to North, centered at a slightly shifted sub-pixel coordinate, and sampled at $1.5''/\text{px}$ ($\sim 27\times 27$ pixels).
   \item The SDSS $r$-band cutout has its own rotation, its own center, and is sampled at $0.396''/\text{px}$ ($\sim 102\times 102$ pixels).
 \end{itemize}
 
@@ -57,7 +57,7 @@ A digital image, however, is a flat 2D rectangle of $(x, y)$ pixels. How do you 
     \node[align=center,font=\scriptsize\bfseries,AstroPurple] at (1.6,-0.45) {LR Grid: $25\times 25$ px\\$1.584''/\text{px}$ ($4 \times 0.396''$)};
   \end{scope}
 \end{tikzpicture}
-\caption{KINETIC reprojects both GALEX FUV and SDSS $r$-band onto a single shared North-up, East-left TAN WCS covering $39.60'' \times 39.60''$. Choosing $100\times 100$ HR pixels ($0.396''/\text{px}$) and $25\times 25$ LR pixels ($1.584''/\text{px}$) guarantees an exact integer $4\times$ downsampling factor with zero border padding.}
+\caption{KINETIC reprojects GALEX FUV, GALEX NUV, and SDSS $r$-band onto a single shared North-up, East-left TAN WCS covering $39.60'' \times 39.60''$. Choosing $100\times 100$ HR pixels ($0.396''/\text{px}$) and $25\times 25$ LR pixels ($1.584''/\text{px}$) guarantees an exact integer $4\times$ downsampling factor with zero border padding.}
 \label{fig:ch02_tan_wcs}
 \end{figure}
 

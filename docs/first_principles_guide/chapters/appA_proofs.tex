@@ -1,7 +1,7 @@
 \chapter{Formal Mathematical Proofs}
 \label{app:proofs}
 
-This appendix provides complete, self-contained proofs of the four core mathematical theorems underlying KINETIC's physics, architecture, and statistical preprocessing.
+This appendix provides complete, self-contained proofs of the seven core mathematical theorems underlying KINETIC's physics, Tri-Band architecture, Bregman Poisson KL loss, $D_4$ uncertainty quantification, and resolution-matched color diagnostics.
 
 \section{Proof A.1: Positivity, KL Descent, and Flux Invariance of Richardson--Lucy}
 
@@ -111,4 +111,86 @@ For (2), the conditional probability that a non-zero pixel contains exactly $k=1
   p_1(\lambda) = P(K = 1 \mid K \ge 1) = \frac{\lambda e^{-\lambda}}{1 - e^{-\lambda}}.
 \]
 Note that $p_1(\lambda)$ is strictly decreasing on $(0, \infty)$ with $\lim_{\lambda \to 0^+} p_1(\lambda) = 1$. Setting $p_1(\lambda^*) = \frac{1}{2}$ gives $2\lambda^* e^{-\lambda^*} = 1 - e^{-\lambda^*} \iff (2\lambda^* + 1) e^{-\lambda^*} = 1$, whose unique positive root is $\lambda^* \approx 1.25643$. For every $\lambda \in (0, 1.25643)$, $P(K = 1 \mid K \ge 1) > \frac{1}{2}$, so the median of $K \mid K \ge 1$ is identically $1$, and $\operatorname{median}(I \mid K \ge 1) / B = (1 / T_{\text{exp}}) / (\lambda / T_{\text{exp}}) = 1/\lambda$.
+\end{proof}
+
+\section{Proof A.5: Non-Negativity and Fisher Weighting of Generalized Poisson KL Divergence}
+
+\begin{theorem}[Bregman Poisson KL Non-Negativity and Local $\chi^2$ Expansion]
+For any $y \ge 0$ and $\hat{y} > 0$, define the generalized Poisson KL (Bregman) divergence $D_{\text{KL}}(y \,\|\, \hat{y}) = (\hat{y} - y) - y \ln(\hat{y} / y)$ (with $0\ln 0 := 0$). Then:
+\begin{enumerate}[leftmargin=1.4em]
+  \item $D_{\text{KL}}(y \,\|\, \hat{y}) \ge 0$, with equality if and only if $\hat{y} = y$.
+  \item For $y > 0$, the regularized form $D_{\text{KL}}^\varepsilon(y \,\|\, \hat{y}) = (\hat{y} - y) - y \ln\!\left(\frac{\hat{y}+\varepsilon}{y+\varepsilon}\right)$ ($\varepsilon > 0$) satisfies $D_{\text{KL}}^\varepsilon(y \,\|\, \hat{y}) \ge 0$ for all $\hat{y} \ge 0$ when $\hat{y} \ge y$ and converges uniformly to $D_{\text{KL}}(y \,\|\, \hat{y})$ as $\varepsilon \to 0^+$.
+  \item Around $\hat{y} = y > 0$, $D_{\text{KL}}(y \,\|\, \hat{y}) = \frac{(\hat{y} - y)^2}{2y} + \mathcal{O}\!\left(\frac{|\hat{y} - y|^3}{y^2}\right)$ (exact Poisson Fisher-information $1/y$ weighting).
+\end{enumerate}
+\end{theorem}
+
+\begin{proof}
+For (1), if $y = 0$, $D_{\text{KL}}(0 \,\|\, \hat{y}) = \hat{y} \ge 0$ with equality iff $\hat{y} = 0$. If $y > 0$, consider the strictly concave function $h(t) = \ln t$ on $(0, \infty)$. By Jensen's inequality (or tangent-line concavity at $t = 1$), $\ln t \le t - 1$ for all $t > 0$, with equality iff $t = 1$. Setting $t = \hat{y} / y > 0$ yields:
+\[
+  y \ln\!\left(\frac{\hat{y}}{y}\right) \le y\left(\frac{\hat{y}}{y} - 1\right) = \hat{y} - y
+  \quad\Longleftrightarrow\quad
+  D_{\text{KL}}(y \,\|\, \hat{y}) = (\hat{y} - y) - y\ln\!\left(\frac{\hat{y}}{y}\right) \ge 0,
+\]
+with equality iff $\hat{y}/y = 1 \iff \hat{y} = y$.
+
+For (2), applying $\ln t \le t - 1$ to $t = (\hat{y}+\varepsilon)/(y+\varepsilon)$ gives:
+\[
+  D_{\text{KL}}^\varepsilon(y \,\|\, \hat{y}) \ge (\hat{y} - y) - y\frac{\hat{y} - y}{y + \varepsilon} = \frac{\varepsilon(\hat{y} - y)}{y + \varepsilon},
+\]
+which is strictly non-negative for $\hat{y} \ge y$ and vanishes as $\varepsilon \to 0^+$ (and in \texttt{src/loss.py}, the symmetric Bregman form $(\hat{y} + \varepsilon) - (y + \varepsilon) - (y + \varepsilon)\ln\frac{\hat{y}+\varepsilon}{y+\varepsilon} \ge 0$ is strictly non-negative everywhere on $\mathbb{R}_{\ge 0}^2$).
+
+For (3), let $\delta = (\hat{y} - y)/y$. Using $\ln(1 + \delta) = \delta - \frac{1}{2}\delta^2 + \mathcal{O}(\delta^3)$:
+\[
+  D_{\text{KL}}(y \,\|\, y(1+\delta)) = y\delta - y\left(\delta - \frac{1}{2}\delta^2 + \mathcal{O}(\delta^3)\right) = \frac{1}{2}y\delta^2 + \mathcal{O}(y|\delta|^3) = \frac{(\hat{y} - y)^2}{2y} + \mathcal{O}\!\left(\frac{|\hat{y} - y|^3}{y^2}\right). \qedhere
+\]
+\end{proof}
+
+\section{Proof A.6: $D_4$ Equivariance Orbit Average Preserves Positivity and Exact Flux}
+
+\begin{theorem}[Physical Invariants of $D_4$ Uncertainty Averaging]
+Let $f_\theta$ be a \texttt{KineticNet} instance whose Stage-3 layer $\Pi_{\text{flux}}$ enforces $\hat{I} \ge 0$ and $\sum_{i,j} \hat{I}(i,j) = F_{\text{target}}(x^{(0)})$ whenever $F_{\text{target}} = \sum_{i,j} \max(x^{(0)}(i,j), 0) > \varepsilon$. Let $\hat{I}_g = g^{-1}(f_\theta(g\cdot x^{(0)}, g\cdot g_{\text{opt}}, g\cdot g_{\text{NUV}}))$ for each $g \in D_4$ ($|D_4| = 8$), and define $\bar{I} = \frac{1}{8}\sum_{g \in D_4} \hat{I}_g$. Then:
+\begin{enumerate}[leftmargin=1.4em]
+  \item $\bar{I}(i,j) \ge 0$ for all $(i,j)$.
+  \item $\sum_{i,j} \bar{I}(i,j) = F_{\text{target}}(x^{(0)})$ identically.
+\end{enumerate}
+\end{theorem}
+
+\begin{proof}
+Every $g \in D_4$ is a bijection (permutation) of the discrete lattice $\{0, \dots, H-1\} \times \{0, \dots, W-1\}$, so:
+\[
+  F_{\text{target}}(g \cdot x^{(0)}) = \sum_{i,j} \max\bigl((g \cdot x^{(0)})(i,j),\, 0\bigr) = \sum_{i,j} \max\bigl(x^{(0)}(i,j),\, 0\bigr) = F_{\text{target}}(x^{(0)}).
+\]
+By Stage-3 flux conservation, for every $g \in D_4$, $f_\theta(g\cdot x^{(0)}, g\cdot g_{\text{opt}}, g\cdot g_{\text{NUV}}) \ge 0$ and sums to $F_{\text{target}}(x^{(0)})$. Applying the inverse permutation $g^{-1}$ preserves both elementwise non-negativity ($\hat{I}_g \ge 0$) and the lattice sum ($\sum_{i,j} \hat{I}_g(i,j) = F_{\text{target}}(x^{(0)})$). Finally, a convex combination with weights $1/8 > 0$ preserves non-negativity ($\bar{I} \ge 0$) and sum:
+\[
+  \sum_{i,j} \bar{I}(i,j) = \frac{1}{8}\sum_{g \in D_4} \sum_{i,j} \hat{I}_g(i,j) = \frac{1}{8} \cdot 8\, F_{\text{target}}(x^{(0)}) = F_{\text{target}}(x^{(0)}). \qedhere
+\]
+\end{proof}
+
+\section{Proof A.7: Flat-Color Invariance of UV-vs.-Optical Radial Diagnostics}
+
+\begin{theorem}[Flat-Color Invariance]
+Suppose $I_{\text{FUV}}(i,j) = c \cdot I_r(i,j) \ge 0$ for a global constant $c > 0$ and all pixels $(i,j)$, with $\sum_{(i,j)\in A_k} I_r(i,j) > 0$ in each radial annulus $A_k$. Then for every annulus $k$:
+\[
+  (\text{FUV} - r)_k = -3.68 - 2.5\log_{10} c \text{ (independent of } k\text{)}, \qquad
+  \mathcal{R}_{\text{UV/opt}, k} = 1, \qquad
+  \Delta f_k = 0.
+\]
+\end{theorem}
+
+\begin{proof}
+Let $F_{r,k} = \sum_{(i,j) \in A_k} I_r(i,j)$ and $F_{r,\text{tot}} = \sum_{k} F_{r,k}$, with annulus pixel count $N_k = |A_k|$. By proportionality, $F_{\text{FUV},k} = c\, F_{r,k}$ and $F_{\text{FUV},\text{tot}} = c\, F_{r,\text{tot}}$.
+\begin{enumerate}[leftmargin=1.4em]
+  \item \textbf{Color Profile:} The annular mean intensities satisfy $\bar{I}_{\text{FUV},k} / \bar{I}_{r,k} = (c\,F_{r,k}/N_k) / (F_{r,k}/N_k) = c$, so:
+  \[
+    (\text{FUV} - r)_k = (18.82 - 22.50) - 2.5\log_{10}\!\left(\frac{\bar{I}_{\text{FUV},k}}{\bar{I}_{r,k}}\right) = -3.68 - 2.5\log_{10} c.
+  \]
+  \item \textbf{Normalized UV-to-Optical Excess:}
+  \[
+    \mathcal{R}_{\text{UV/opt},k} = \frac{\bar{I}_{\text{FUV},k} / \bar{I}_{r,k}}{F_{\text{FUV},\text{tot}} / F_{r,\text{tot}}} = \frac{c}{c} = 1.
+  \]
+  \item \textbf{Fractional Light Excess:}
+  \[
+    \Delta f_k = \frac{F_{\text{FUV},k}}{F_{\text{FUV},\text{tot}}} - \frac{F_{r,k}}{F_{r,\text{tot}}} = \frac{c\, F_{r,k}}{c\, F_{r,\text{tot}}} - \frac{F_{r,k}}{F_{r,\text{tot}}} = 0. \qedhere
+  \]
+\end{enumerate}
 \end{proof}
