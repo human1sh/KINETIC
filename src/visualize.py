@@ -195,11 +195,24 @@ def generate_diagnostic_figures(cfg: Dict, ckpt_path: str) -> List[Path]:
     saved_paths.append(panel_path)
 
     # -------------------------------------------------------------------------
-    # Figure 2: Azimuthally Averaged Radial Surface-Brightness Profiles
+    # Figure 3: Calibrated AB Surface-Brightness & Sigma_SFR Radial Profiles
     # -------------------------------------------------------------------------
+    # Morrissey et al. (2007): ZP_FUV = 18.82 AB mag (CPS); SDSS nanomaggies: ZP_r = 22.50 AB mag
+    # Kennicutt & Evans (2012): log10(Sigma_SFR [M_sun/yr/kpc^2]) = 7.2095 - 0.4 * mu_FUV (z=0)
+    zp_fuv = 18.82
+    zp_sdr = 22.50
+    px_area = px_scale ** 2
+
+    def _flux_to_mu(flux_per_px: np.ndarray, zp: float) -> np.ndarray:
+        sb = flux_per_px / px_area
+        out = np.full_like(sb, np.nan, dtype=np.float64)
+        valid = sb > 1e-10
+        out[valid] = zp - 2.5 * np.log10(sb[valid])
+        return out
+
     n_cols = min(3, n_show)
     n_rows = int(np.ceil(n_show / n_cols))
-    fig2, axes2 = plt.subplots(n_rows, n_cols, figsize=(4.8 * n_cols, 3.9 * n_rows), constrained_layout=True)
+    fig2, axes2 = plt.subplots(n_rows, n_cols, figsize=(5.1 * n_cols, 4.1 * n_rows), constrained_layout=True)
     axes2 = np.atleast_1d(axes2).ravel()
 
     bin_edges = np.arange(0.0, 18.5, 1.0)
@@ -216,27 +229,29 @@ def generate_diagnostic_figures(cfg: Dict, ckpt_path: str) -> List[Path]:
         _, prof_std = _azimuthal_profile(np.maximum(rec["std_hr"], 0.0), r_map, bin_edges)
         _, prof_sdr = _azimuthal_profile(np.maximum(rec["sdr"], 0.0), r_map, bin_edges)
 
-        p_scale = max(float(np.max(prof_pred)), float(np.max(prof_rl)), 1e-12)
-        pred_n = prof_pred / p_scale
-        std_n = prof_std / p_scale
-        ax.plot(r_c, prof_init / p_scale, marker="o", markersize=3.2, color="#1f77b4", linewidth=1.7, label="GALEX FUV (4.2\" PSF)")
-        ax.plot(r_c, prof_rl / p_scale, linestyle="--", color="#2ca02c", linewidth=1.6, label="Richardson-Lucy (15 iter)")
-        ax.plot(r_c, pred_n, marker="s", markersize=3.2, color="#d62728", linewidth=2.0, label="KINETIC Tri-Band (±1σ D4)")
-        ax.fill_between(
-            r_c,
-            np.maximum(pred_n - std_n, 1e-4),
-            pred_n + std_n,
-            color="#d62728",
-            alpha=0.22,
-        )
-        if np.max(prof_sdr) > 1e-12:
-            prof_sdr_n = prof_sdr / float(np.max(prof_sdr)) * float(np.max(prof_pred / p_scale))
-            ax.plot(r_c, prof_sdr_n, linestyle=":", color="gray", linewidth=1.4, label="SDSS r-band (scaled)")
+        mu_init = _flux_to_mu(prof_init, zp_fuv)
+        mu_rl = _flux_to_mu(prof_rl, zp_fuv)
+        mu_pred = _flux_to_mu(prof_pred, zp_fuv)
+        mu_hi = _flux_to_mu(prof_pred + prof_std, zp_fuv)
+        mu_lo = _flux_to_mu(np.maximum(prof_pred - prof_std, 1e-10), zp_fuv)
+        mu_sdr = _flux_to_mu(prof_sdr, zp_sdr)
+
+        ax.plot(r_c, mu_sdr, linestyle=":", color="gray", linewidth=1.6, label="SDSS r-band (ZP 22.50)")
+        ax.plot(r_c, mu_init, marker="o", markersize=3.2, color="#1f77b4", linewidth=1.7, label="GALEX FUV (4.2\" PSF)")
+        ax.plot(r_c, mu_rl, linestyle="--", color="#2ca02c", linewidth=1.5, label="Richardson-Lucy (15 iter)")
+        ax.plot(r_c, mu_pred, marker="s", markersize=3.2, color="#d62728", linewidth=2.0, label="KINETIC Tri-Band (±1σ D4)")
+        ax.fill_between(r_c, mu_hi, mu_lo, color="#d62728", alpha=0.22)
 
         ax.axvline(core_r, color="black", linestyle="--", alpha=0.45, linewidth=1.0, label="Core / Outskirt (4\")")
-        ax.set_yscale("log")
-        ax.set_ylim(bottom=1e-3, top=1.6)
+        ax.set_ylim(30.5, 19.0)  # Astronomical convention: brighter surface brightness at top
         ax.set_xlim(0, 18)
+
+        # Right y-axis: exact unobscured FUV Star-Formation Rate Surface Density (Kennicutt & Evans 2012)
+        if i % n_cols == n_cols - 1 or i == n_show - 1:
+            ax_r = ax.twinx()
+            ax_r.set_ylim(7.2095 - 0.4 * 30.5, 7.2095 - 0.4 * 19.0)
+            ax_r.set_ylabel(r"$\log_{10}\,\Sigma_{\mathrm{SFR,FUV}}\;[M_\odot\,\mathrm{yr}^{-1}\,\mathrm{kpc}^{-2}]$", fontsize=8.8)
+
         m = rec["metrics"]
         ax.set_title(
             f"Test Gal #{rec['idx']} (ΔRe: {-m['re_sharpening_pct']:+.1f}%, Peak {m['peak_boost']:.2f}×)",
@@ -245,10 +260,10 @@ def generate_diagnostic_figures(cfg: Dict, ckpt_path: str) -> List[Path]:
         )
         ax.set_xlabel("Galactocentric Radius [arcsec]", fontsize=9.5)
         if i % n_cols == 0:
-            ax.set_ylabel("Normalized Surface Brightness", fontsize=9.5)
+            ax.set_ylabel(r"AB Surface Brightness $\mu$ [mag arcsec$^{-2}$]", fontsize=9.2)
         ax.grid(True, which="both", alpha=0.25)
         if i == 0:
-            ax.legend(fontsize=7.5, loc="upper right")
+            ax.legend(fontsize=7.3, loc="lower left")
 
     for j in range(n_show, len(axes2)):
         axes2[j].axis("off")
