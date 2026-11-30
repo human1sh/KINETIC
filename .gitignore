@@ -3,11 +3,23 @@ __pycache__/
 *.py[cod]
 *.egg-info/
 .pytest_cache/
+.ruff_cache/
 
 # Large data & model binaries
 data/
 outputs/checkpoints/
 outputs/onnx/
+
+# LaTeX build artifacts (keep .tex and compiled .pdf)
+*.aux
+*.log
+*.out
+*.toc
+*.fls
+*.fdb_latexmk
+*.synctex.gz
+*.nav
+*.snm
 
 # OS / Editor
 .DS_Store

@@ -1,0 +1,169 @@
+\documentclass[11pt,a4paper,oneside]{report}
+
+\usepackage[top=0.95in,bottom=0.95in,left=1.0in,right=1.0in]{geometry}
+\usepackage[utf8]{inputenc}
+\usepackage[T1]{fontenc}
+\usepackage{lmodern}
+\usepackage{microtype}
+\usepackage{amsmath,amssymb,amsthm,mathtools}
+\usepackage{bm}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{tabularx}
+\usepackage{array}
+\usepackage{multirow}
+\usepackage{longtable}
+\usepackage{float}
+\usepackage{caption}
+\usepackage{subcaption}
+\usepackage[dvipsnames,svgnames]{xcolor}
+\usepackage[most]{tcolorbox}
+\usepackage{fancyhdr}
+\usepackage{titlesec}
+\usepackage{enumitem}
+\usepackage{listings}
+\usepackage{hyperref}
+
+\definecolor{PrimaryNavy}{HTML}{1D3557}
+\definecolor{AccentTeal}{HTML}{0077B6}
+\definecolor{AstroPurple}{HTML}{4A2C7A}
+\definecolor{WarnAmber}{HTML}{B45309}
+\definecolor{SoftBg}{HTML}{F4F7FA}
+\definecolor{AstroBg}{HTML}{F5F0FA}
+\definecolor{CalcBg}{HTML}{EFF8F5}
+\definecolor{PitfallBg}{HTML}{FFF8EC}
+
+\hypersetup{
+  colorlinks=true,
+  linkcolor=PrimaryNavy,
+  urlcolor=AccentTeal,
+  citecolor=PrimaryNavy,
+  pdftitle={From Photon-Counting UV Galaxies to Radiometric SciML: First-Principles Theory and Mathematics of KINETIC},
+  pdfauthor={Himanshu Abhay Bhisikar}
+}
+
+\pagestyle{fancy}
+\fancyhf{}
+\fancyhead[L]{\small\textcolor{PrimaryNavy}{\nouppercase{\leftmark}}}
+\fancyhead[R]{\small\textcolor{Gray}{KINETIC: First-Principles Guide}}
+\fancyfoot[C]{\small\thepage}
+\renewcommand{\headrulewidth}{0.4pt}
+\renewcommand{\footrulewidth}{0.0pt}
+
+\titleformat{\chapter}[display]
+  {\normalfont\bfseries\color{PrimaryNavy}}
+  {\filleft\Large\textsc{Chapter \thechapter}}
+  {0.6ex}
+  {\titlerule[1.2pt]\vspace{1ex}\Huge}
+  [\vspace{1ex}\titlerule]
+
+\titleformat{\section}{\normalfont\Large\bfseries\color{PrimaryNavy}}{\thesection}{0.8em}{}
+\titleformat{\subsection}{\normalfont\large\bfseries\color{AccentTeal}}{\thesubsection}{0.8em}{}
+
+\tcbset{
+  boxrule=0.8pt,
+  arc=3pt,
+  left=8pt,right=8pt,top=6pt,bottom=6pt,
+  fonttitle=\bfseries
+}
+
+\newtcolorbox{astrobox}[1][Astrophysics \& EO Analog]{
+  colback=AstroBg,
+  colframe=AstroPurple,
+  coltitle=white,
+  title={#1}
+}
+
+\newtcolorbox{derivebox}[1][First-Principles Derivation]{
+  colback=SoftBg,
+  colframe=PrimaryNavy,
+  coltitle=white,
+  title={#1}
+}
+
+\newtcolorbox{workedbox}[1][Worked KINETIC Calculation]{
+  colback=CalcBg,
+  colframe=AccentTeal,
+  coltitle=white,
+  title={#1}
+}
+
+\newtcolorbox{pitfallbox}[1][Discovery \& Pitfall]{
+  colback=PitfallBg,
+  colframe=WarnAmber,
+  coltitle=white,
+  title={#1}
+}
+
+\newtheorem{theorem}{Theorem}[chapter]
+\newtheorem{proposition}[theorem]{Proposition}
+\newtheorem{lemma}[theorem]{Lemma}
+\newtheorem{corollary}[theorem]{Corollary}
+\newtheorem{definition}[theorem]{Definition}
+\newtheorem{remark}[theorem]{Remark}
+
+\lstset{
+  basicstyle=\ttfamily\small,
+  backgroundcolor=\color{SoftBg},
+  frame=single,
+  rulecolor=\color{PrimaryNavy!35},
+  breaklines=true,
+  keywordstyle=\color{PrimaryNavy}\bfseries,
+  commentstyle=\color{Gray}\itshape,
+  stringstyle=\color{AccentTeal}
+}
+
+\setlength{\parskip}{0.45em}
+\setlength{\parindent}{0pt}
+
+\begin{document}
+
+% ==================== TITLE PAGE ====================
+\begin{titlepage}
+  \centering
+  \vspace*{1.1cm}
+  {\large\textsc{\textcolor{AccentTeal}{A First-Principles Mathematical \& Engineering Monograph on Physics-Unrolled Cross-Sensor Restoration}}}\\[0.8cm]
+  \rule{\textwidth}{1.8pt}\\[0.5cm]
+  {\Huge\bfseries\textcolor{PrimaryNavy}{Kernel-Informed Radiometric Transfer}}\\[0.35cm]
+  {\Large\bfseries\textcolor{PrimaryNavy}{First-Principles Theory, Physics, and Mathematics of KINETIC}}\\[0.5cm]
+  \rule{\textwidth}{1.8pt}\\[1.1cm]
+
+  {\large
+  \textit{Deriving Photon-Counting MCP Statistics, Tangent-Plane WCS Flux Conservation,\\
+  Moffat PSF Forward Operators, Unrolled Richardson--Lucy Deconvolution,\\
+  Invertible Luptitude SPADE Architectures, Composite Physics Losses,\\
+  and Radiometrically Guarded ONNX Edge Deployment}}\\[1.3cm]
+
+  \begin{tcolorbox}[colback=SoftBg,colframe=PrimaryNavy,width=0.90\textwidth]
+    \centering
+    \textbf{Sensors:} NASA GALEX FUV ($4.2''$ FWHM Moffat PSF, $1.5''/\text{px}$, MCP) $\leftarrow$ SDSS $r$-band ($1.3''$ FWHM, $0.396''/\text{px}$, CCD)\\
+    \textbf{Catalog:} $193$ Paired Post-Merger \& Control Galaxies ($145$ Train / $24$ Val / $24$ Test; Leak-Free Mass-Stratified)\\
+    \textbf{Lineage:} IIA Bengaluru (DST-SERB Radial SFR Profiling) $\cdot$ IUCAA Pune (\texttt{create\_UVIT\_PSF}) $\cdot$ EO/SciML (\texttt{VISTAR}, \texttt{GEOSAR}, \texttt{LUMEN})\\
+    \textbf{Repository:} \href{https://github.com/human1sh/KINETIC}{\texttt{github.com/human1sh/KINETIC}}
+  \end{tcolorbox}
+
+  \vfill
+  {\Large\textbf{Himanshu Abhay Bhisikar}}\\[0.3cm]
+  {\normalsize BS--MS Physics, IISER Pune $\cdot$ Former Researcher, IIA Bengaluru, IUCAA Pune \& IIT Indore}\\[0.6cm]
+  {\small\textcolor{Gray}{Self-Contained Technical Monograph $\cdot$ Version 1.0}}
+\end{titlepage}
+
+\tableofcontents
+\clearpage
+
+\input{chapters/ch00_preface}
+\input{chapters/ch01_photon_statistics_and_sky}
+\input{chapters/ch02_astrometry_wcs_flux_conservation}
+\input{chapters/ch03_psf_forward_operator}
+\input{chapters/ch04_richardson_lucy_and_unrolling}
+\input{chapters/ch05_luptitude_spade_architecture}
+\input{chapters/ch06_composite_physics_loss}
+\input{chapters/ch07_splits_photometry_ablation}
+\input{chapters/ch08_onnx_quantization_guardrails}
+
+\appendix
+\input{chapters/appA_proofs}
+\input{chapters/appB_code_walkthrough}
+\input{chapters/appC_interview_bank}
+
+\end{document}

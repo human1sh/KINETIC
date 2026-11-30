@@ -1,0 +1,142 @@
+\chapter{The Differentiable PSF Forward Operator and Deconvolution Ill-Posedness}
+\label{ch:psf_forward}
+
+\section{Continuous-to-Discrete Sensor Imaging Model}
+
+In both optical/UV astronomy and satellite remote sensing, a detector does not directly measure the true continuous radiance field $x_{\text{cont}}(\bm{r})$ on the sky or Earth's surface. Instead, the incoming wavefront passes through a finite-aperture telescope with optical aberrations, diffraction, jitter, and detector charge diffusion, described by a spatially invariant \textbf{Point Spread Function (PSF)} $h(\bm{r})$, and is subsequently integrated over discrete pixel areas $\Omega_{u,v}$ on the focal plane:
+\begin{equation}
+  y[u, v] = \iint_{\Omega_{u,v}} \left( \iint_{\mathbb{R}^2} h(\bm{r} - \bm{r}')\, x_{\text{cont}}(\bm{r}')\, d^2\bm{r}' \right) d^2\bm{r} + \varepsilon[u, v].
+  \label{eq:continuous_imaging}
+\end{equation}
+
+Discretizing $x_{\text{cont}}$ onto KINETIC's $100 \times 100$ HR grid ($\Delta\theta_{\text{HR}} = 0.396''/\text{px}$, flux per HR pixel) and $y$ onto the commensurate $25 \times 25$ LR grid ($\Delta\theta_{\text{LR}} = 1.584''/\text{px}$, $s = 4$, flux per LR pixel) yields the linear discrete forward imaging model implemented in \texttt{DifferentiablePSFForwardOperator} (\texttt{src/psf\_physics.py}):
+\begin{equation}
+  y = \mathcal{A}(x) + \varepsilon = D_s(H * x) + \varepsilon,
+  \label{eq:discrete_forward}
+\end{equation}
+where:
+\begin{itemize}[leftmargin=1.4em]
+  \item $H \in \mathbb{R}_{\ge 0}^{31\times 31}$ is the unit-sum ($\sum_{p,q} H[p,q] = 1$) discrete PSF kernel with reflect-padded 2D convolution $\mathcal{C}_H(x) = H * x$, covering $31 \times 0.396'' = 12.28''$ ($\approx 2.92 \times \text{FWHM}_{\text{FUV}}$).
+  \item $D_s : \mathbb{R}^{H\times W} \to \mathbb{R}^{(H/s)\times (W/s)}$ is the \textbf{flux-conserving sum-pooling} operator:
+  \begin{equation}
+    (D_s z)[u, v] = \sum_{a=0}^{s-1} \sum_{b=0}^{s-1} z[su + a,\, sv + b] = s^2 \cdot \operatorname{AvgPool}_{s\times s}(z)[u, v].
+    \label{eq:sum_pool}
+  \end{equation}
+\end{itemize}
+
+\begin{derivebox}[Proposition 3.1: Exact Flux Conservation of $\mathcal{A} = D_s \circ \mathcal{C}_H$]
+For any compactly supported HR flux map $x \in \mathbb{R}_{\ge 0}^{H\times W}$ whose support lies at least $\lfloor K/2 \rfloor = 15$ pixels from the image boundary, the forward operator $\mathcal{A} = D_s \circ \mathcal{C}_H$ conserves total integrated photon flux identically:
+\begin{equation}
+  \sum_{u=0}^{h-1} \sum_{v=0}^{w-1} \mathcal{A}(x)[u,v]
+  = \sum_{i=0}^{H-1} \sum_{j=0}^{W-1} (H * x)[i,j]
+  = \left(\sum_{p,q} H[p,q]\right) \left(\sum_{i,j} x[i,j]\right)
+  = \sum_{i,j} x[i,j].
+\end{equation}
+Notice why Equation~\eqref{eq:sum_pool} multiplies \texttt{F.avg\_pool2d} by $s^2 = 16$: average pooling preserves \emph{surface brightness} ($\text{flux}/\text{px}_{\text{HR}}$), whereas multiplying by $s^2$ integrates all $16$ HR sub-pixels into extensive \emph{coarse-pixel flux} ($\text{flux}/\text{px}_{\text{LR}}$), matching the physical units of \texttt{fuv\_lr\_obs}.
+\end{derivebox}
+
+\section{Analytical PSF Models: Gaussian vs.\ Moffat ($\beta = 2.5$)}
+
+A classical modeling error in astronomical image processing is approximating real telescope PSFs with a pure 2D Gaussian. Real optical/UV telescopes (including GALEX, UVIT on AstroSat, and ground-based seeing) exhibit \textbf{extended power-law scattering wings} caused by micro-roughness in mirror coatings, secondary-mirror spider diffraction, and atmospheric turbulence.
+
+\subsection{2D Gaussian PSF}
+The isotropic 2D Gaussian PSF of Full Width at Half Maximum $\text{FWHM}$ (in pixels, $\text{FWHM}_{\text{px}} = \text{FWHM}'' / \Delta\theta_{\text{HR}}$) is:
+\begin{equation}
+  h_{\text{Gauss}}(r) = \frac{1}{2\pi\sigma^2} \exp\!\left(-\frac{r^2}{2\sigma^2}\right), \qquad \sigma = \frac{\text{FWHM}_{\text{px}}}{2\sqrt{2\ln 2}} \approx \frac{\text{FWHM}_{\text{px}}}{2.35482}.
+  \label{eq:gauss_psf}
+\end{equation}
+Its wings decay super-exponentially as $e^{-r^2/(2\sigma^2)}$, severely underestimating the flux scattered beyond $r > 2\,\text{FWHM}$ into the galactic outskirts.
+
+\subsection{2D Moffat PSF ($\beta = 2.5$)}
+Introduced by Moffat (1969) to model realistic astronomical stellar profiles, the radial Moffat PSF is a two-parameter power-law distribution:
+\begin{equation}
+  h_{\text{Moffat}}(r;\, \alpha, \beta) = \frac{\beta - 1}{\pi \alpha^2} \left(1 + \frac{r^2}{\alpha^2}\right)^{-\beta}, \qquad \beta > 1.
+  \label{eq:moffat_psf}
+\end{equation}
+To express the scale radius $\alpha$ in terms of $\text{FWHM}_{\text{px}}$, set $h_{\text{Moffat}}(\text{FWHM}_{\text{px}}/2) = \frac{1}{2} h_{\text{Moffat}}(0)$:
+\begin{equation}
+  \left(1 + \frac{\text{FWHM}_{\text{px}}^2}{4\alpha^2}\right)^{-\beta} = \frac{1}{2}
+  \quad\Longleftrightarrow\quad
+  \alpha = \frac{\text{FWHM}_{\text{px}}}{2\sqrt{2^{1/\beta} - 1}}.
+  \label{eq:moffat_alpha}
+\end{equation}
+In the limit $\beta \to \infty$ (with $\text{FWHM}_{\text{px}}$ fixed), $\left(1 + r^2/\alpha^2\right)^{-\beta} \to \exp(-r^2 / (2\sigma^2))$, recovering the Gaussian PSF. For finite $\beta = 2.5$ (the standard UV/optical profile adopted in KINETIC), the asymptotic wings decay algebraically as $r^{-2\beta} = r^{-5}$, accurately modeling the extended halo of light scattered from a bright starburst nucleus into the $4''$--$16''$ outer disk.
+
+\begin{workedbox}[Worked KINETIC Calculation: GALEX FUV Moffat vs.\ Gaussian Wing Energy]
+For GALEX FUV ($\text{FWHM} = 4.2''$) on the $0.396''/\text{px}$ HR grid:
+\begin{itemize}[leftmargin=1.4em]
+  \item $\text{FWHM}_{\text{px}} = 4.2 / 0.396 = 10.606\text{ px}$.
+  \item \textbf{Gaussian $\sigma$:} $\sigma_{\text{px}} = 10.606 / 2.35482 = 4.504\text{ px}$ ($1.784''$).
+  \item \textbf{Moffat ($\beta = 2.5$) $\alpha$:} $2^{1/2.5} - 1 = 2^{0.4} - 1 = 0.31951$, so
+  \[
+    \alpha_{\text{px}} = \frac{10.606}{2\sqrt{0.31951}} = 9.382\text{ px} \quad (3.715'').
+  \]
+  \item \textbf{Fraction of Enclosed Energy Outside $r = 4.0''$ ($10.10\text{ px}$):}
+  Using the exact analytical cumulative distribution of the Moffat profile,
+  \[
+    F_{\text{Moffat}}(>r) = \left(1 + \frac{r^2}{\alpha^2}\right)^{1-\beta} = \left(1 + \frac{10.10^2}{9.382^2}\right)^{-1.5} = (2.159)^{-1.5} = 31.5\%,
+  \]
+  whereas a Gaussian of identical FWHM predicts only $F_{\text{Gauss}}(>r) = \exp(-r^2/(2\sigma^2)) = \exp(-10.10^2 / (2\times 4.504^2)) = 8.1\%$!
+\end{itemize}
+Thus, a Moffat ($\beta=2.5$) PSF scatters \textbf{$3.9\times$ more flux} outside $r = 4''$ than a Gaussian of the same FWHM---explaining directly why using a Gaussian kernel causes massive outskirt flux bias in galaxy deconvolution.
+\end{workedbox}
+
+\section{Fourier Modulation Transfer Function (MTF) and Ill-Posedness}
+
+Taking the 2D continuous Fourier transform $\mathcal{F}\{h\}(\bm{\omega}) = \hat{H}(\rho)$ (where $\rho = \|\bm{\omega}\|_2$ is radial spatial frequency in $\text{cycles}/\text{arcsec}$) yields the sensor's \textbf{Modulation Transfer Function (MTF)}:
+
+\begin{derivebox}[First-Principles Derivation: Gaussian vs.\ Moffat MTF]
+\begin{enumerate}[leftmargin=1.4em]
+  \item \textbf{Gaussian MTF:} The Fourier transform of a Gaussian is a Gaussian:
+  \begin{equation}
+    \hat{H}_{\text{Gauss}}(\rho) = \exp\!\left(-2\pi^2 \sigma^2 \rho^2\right).
+  \end{equation}
+  \item \textbf{Moffat MTF:} Via the 2D Hankel transform of order $0$,
+  \begin{equation}
+    \hat{H}_{\text{Moffat}}(\rho) = 2\pi \int_0^\infty h_{\text{Moffat}}(r) J_0(2\pi\rho r)\, r\, dr = \frac{2}{\Gamma(\beta - 1)} (\pi\alpha\rho)^{\beta - 1} K_{\beta - 1}(2\pi\alpha\rho),
+    \label{eq:moffat_mtf}
+  \end{equation}
+  where $K_\nu(\cdot)$ is the modified Bessel function of the second kind. For $\beta = 2.5$ ($\nu = 3/2$), $K_{3/2}(z) = \sqrt{\frac{\pi}{2z}} e^{-z}(1 + z^{-1})$, which simplifies cleanly into an elementary closed form:
+  \begin{equation}
+    \hat{H}_{\text{Moffat}}(\rho;\, \beta=2.5) = (1 + 2\pi\alpha\rho)\, e^{-2\pi\alpha\rho}.
+    \label{eq:moffat_mtf_25}
+  \end{equation}
+\end{enumerate}
+\end{derivebox}
+
+\subsection{Condition Number and Nullspace of $4.2'' \to 1.3''$ Deconvolution}
+
+The inverse problem of recovering $x$ from $y = D_4(H * x) + \varepsilon$ is \textbf{doubly ill-posed} in the sense of Hadamard:
+
+\begin{enumerate}[leftmargin=1.4em]
+  \item \textbf{Exponential MTF Attenuation (Blur Ill-Conditioning):} The SDSS $r$-band target resolution of $1.3''$ corresponds to spatial frequencies up to $\rho_{\text{opt}} \approx 1 / (2 \times 1.3'') \approx 0.385\text{ cycles}/\text{arcsec}$. Evaluating the GALEX Moffat MTF~\eqref{eq:moffat_mtf_25} at $\rho_{\text{opt}}$ with $\alpha = 3.715''$:
+  \[
+    2\pi\alpha\rho_{\text{opt}} = 2\pi(3.715)(0.385) = 8.98 \implies \hat{H}_{\text{Moffat}}(\rho_{\text{opt}}) = (1 + 8.98) e^{-8.98} \approx 1.26 \times 10^{-3}.
+  \]
+  Hence, naive Fourier inverse filtering $\hat{X} = \hat{Y} / \hat{H}$ amplifies Poisson shot noise at the $1.3''$ scale by a factor of $1 / \hat{H}(\rho_{\text{opt}}) \approx \mathbf{800\times}$ (and $>10^5\times$ at the Nyquist frequency of the $0.396''$ grid)!
+  \item \textbf{Underdetermined Nullspace of $D_4$ (Aliasing):} The $4\times$ sum-pooling operator $D_4 : \mathbb{R}^{100\times 100} \to \mathbb{R}^{25\times 25}$ maps a $10{,}000$-dimensional space into a $625$-dimensional space. By the Rank--Nullity Theorem, $\dim(\ker(\mathcal{A})) \ge 10{,}000 - 625 = 9{,}375$. Infinitely many high-resolution images $x + v$ (with $v \in \ker(\mathcal{A})$) produce the \emph{exact same} coarse GALEX observation $y$!
+\end{enumerate}
+
+This nullspace analysis explains the core architectural philosophy of KINETIC: \textbf{physics alone} ($\mathcal{A}(x) \approx y$) constrains the $625$-dimensional range space (ensuring radiometric flux conservation and forward consistency), while \textbf{cross-band SDSS $r$-band morphology} + \textbf{learned natural galaxy priors} resolve the $9{,}375$-dimensional nullspace!
+
+\section{Formalization of Wald's Protocol for Reference-Free Evaluation}
+
+In real GALEX FUV + SDSS $r$-band imaging, no $1.3''$-resolution FUV ground truth exists (short of space-based HST/UVIT observations, which cover only a tiny fraction of the sky). How, then, can we objectively verify that KINETIC recovers true sub-PSF structure without circular bias?
+
+In remote sensing pan-sharpening, \textbf{Wald's Protocol} (Wald et al., 1997) defines two formal validation properties:
+\begin{enumerate}[leftmargin=1.4em]
+  \item \textbf{Consistency Property (Full-Scale Real Test):} Any fused/restored HR image $\hat{x}$, once degraded back through the exact sensor forward model $\mathcal{A}$, must reproduce the original coarse observation $y$:
+  \begin{equation}
+    \mathcal{A}(\hat{x}) = D_4(H * \hat{x}) \approx y.
+  \end{equation}
+  In KINETIC, this is measured on all $24$ real held-out GALEX galaxies via Forward LR PSNR, Forward LR SSIM, Global Flux Error, and $4''$--$16''$ Outskirt Flux Error.
+  \item \textbf{Synthesis Property (Reduced-Resolution Ground-Truth Test):} Take an actual high-resolution reference image $x_{\text{GT}}$ (here, the held-out $1.3''$ SDSS $r$-band galaxy cutouts in \texttt{wald\_degrade\_hr\_to\_init}, \texttt{src/baselines.py}), synthesize its degraded coarse observation via the exact forward operator:
+  \begin{equation}
+    y_{\text{synth}} = D_4(H * x_{\text{GT}}), \qquad x^{(0)}_{\text{synth}} = \operatorname{Bicubic}_{\uparrow 4}^{\text{flux}}(y_{\text{synth}}),
+  \end{equation}
+  and run every restoration method (Bicubic, Richardson--Lucy, KINETIC No-Guide, KINETIC SDSS-Guided) to recover $\hat{x}_{\text{synth}}$, comparing directly against $x_{\text{GT}}$ in PSNR, SSIM, integrated flux error, and half-light radius error $|R_e(\hat{x}) - R_e(x_{\text{GT}})| / R_e(x_{\text{GT}})$.
+\end{enumerate}
+
+\begin{astrobox}[EO Parallel: Sensor MTF and Wald's Protocol in Pan-Sharpening]
+Every Earth Observation mission characterizes its optical chain via the Nyquist MTF value (typically $0.10$--$0.25$ for Sentinel-2, Cartosat-3, and WorldView-3). Wald's protocol is the gold-standard benchmark in IEEE GRSS pan-sharpening competitions (e.g., fusing $2\text{ m}$ WorldView-3 MS with $0.5\text{ m}$ PAN, or $30\text{ m}$ PRISMA HSI with $5\text{ m}$ PAN). Adopting both the Consistency and Synthesis legs of Wald's protocol in KINETIC places astronomical UV--optical fusion on the exact same quantitative footing as operational EO benchmarks.
+\end{astrobox}

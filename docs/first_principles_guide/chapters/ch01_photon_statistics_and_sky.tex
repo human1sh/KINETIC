@@ -1,0 +1,135 @@
+\chapter{Photon Statistics, Detector Physics, and Sky Background Estimation}
+\label{ch:photon_stats}
+
+\section{Microchannel Plate (MCP) Photon Counting vs.\ CCD Readout Physics}
+
+The two sensors paired in KINETIC---NASA's GALEX Far-Ultraviolet (FUV) imager and the Sloan Digital Sky Survey (SDSS) $r$-band imager---operate in fundamentally distinct physical detection regimes. Understanding their respective noise probability distributions is not an academic nicety; as we prove in Section~\ref{sec:sky_bias_proof}, applying a Gaussian CCD background estimator to a photon-counting UV detector produces a catastrophic $10\times$--$36\times$ systematic error that destroys the entire photometric pipeline.
+
+\subsection{SDSS $r$-Band CCD Noise Model}
+
+An optical Charge-Coupled Device (CCD) integrates photoelectrons over an exposure time $T_{\text{exp}}$ in silicon potential wells and converts accumulated charge to Analog-to-Digital Units (ADU) through a readout amplifier with gain $G$ ($\text{e}^-/\text{ADU}$) and electronic readout noise $\sigma_{\text{read}}$ ($\text{e}^-$). For pixel $(i,j)$ receiving true astronomical flux $S_{i,j}$ and diffuse sky background $B_{\text{opt}}$ (in $\text{e}^-/\text{s}$), the measured electron count $N_{i,j}$ satisfies:
+\begin{equation}
+  N_{i,j} = \operatorname{Poisson}\!\bigl((S_{i,j} + B_{\text{opt}}) T_{\text{exp}}\bigr) + \mathcal{N}(0, \sigma_{\text{read}}^2).
+\end{equation}
+In ground-based optical surveys such as SDSS ($53.9\text{ s}$ drift-scan exposure through Earth's atmosphere), the sky background count per pixel is large: $B_{\text{opt}} T_{\text{exp}} \gg 100\text{ e}^-$. By the Central Limit Theorem, a Poisson distribution with mean $\lambda \gg 10$ converges rapidly to a Gaussian distribution $\mathcal{N}(\lambda, \lambda)$, so the total background distribution is symmetric and continuously supported:
+\begin{equation}
+  I^{\text{CCD}}_{i,j}\big|_{\text{sky}} \sim \mathcal{N}\!\left(B_{\text{opt}},\, \frac{B_{\text{opt}}}{T_{\text{exp}}} + \frac{\sigma_{\text{read}}^2}{T_{\text{exp}}^2}\right).
+\end{equation}
+Crucially, for a symmetric Gaussian distribution, the population mean and population median coincide ($\mu = \text{median}$). Because astronomical cutouts frequently contain faint background galaxies or cosmic rays in their border annuli (positive one-sided outliers), the \emph{sigma-clipped median} is the standard robust estimator for CCD sky subtraction.
+
+\subsection{GALEX FUV Microchannel Plate (MCP) Photon-Counting Model}
+
+In stark contrast, GALEX orbits in space above the terrestrial UV-absorbing ozone layer, where the diffuse FUV sky background is extraordinarily dark (dominated by faint geocoronal airglow and diffuse Galactic cirrus). Its detector is a sealed-tube \textbf{Microchannel Plate (MCP)} coupled to a crossed delay-line anode. Each incident FUV photon ejects a primary photoelectron from a CsI photocathode, triggering an electron cascade of gain $\sim 10^7$ inside microscopic glass capillaries; the arrival time and centroid $(x,y)$ of each discrete photon event are recorded with \textbf{effectively zero readout noise} ($\sigma_{\text{read}} = 0$).
+
+Consequently, the raw integer photon count $k_{i,j} \in \{0, 1, 2, \dots\}$ recorded in pixel $(i,j)$ during exposure $T_{\text{exp}}$ follows an exact discrete Poisson distribution:
+\begin{equation}
+  P(k_{i,j} = k \mid \lambda_{i,j}) = \frac{\lambda_{i,j}^k e^{-\lambda_{i,j}}}{k!}, \qquad \lambda_{i,j} = (S_{i,j} + B_{\text{FUV}})\, T_{\text{exp}},
+  \label{eq:poisson_pmf}
+\end{equation}
+where $B_{\text{FUV}}$ is the true sky background count rate in counts per second per pixel ($\text{cps}/\text{px}$). The calibrated GALEX intensity map (\texttt{-int.fits}) divides the integer count map by the flat-fielded effective exposure map $T_{\text{exp}}$ (in seconds), yielding quantized intensity values:
+\begin{equation}
+  I^{\text{MCP}}_{i,j} = \frac{k_{i,j}}{T_{\text{exp}}} \in \left\{0,\, \frac{1}{T_{\text{exp}}},\, \frac{2}{T_{\text{exp}}},\, \dots\right\}.
+  \label{eq:mcp_quantization}
+\end{equation}
+
+\section{Low-Count Poisson Breakdown of the Median Estimator}
+
+In the GALEX All-Sky Imaging Survey (AIS), typical exposures are $T_{\text{exp}} \in [90\text{ s}, 350\text{ s}]$, while the diffuse FUV sky rate is $B_{\text{FUV}} \approx 1\times 10^{-4}$ to $5\times 10^{-4}\text{ cps}/\text{px}$. Thus, the expected number of sky photons per pixel is strictly in the \textbf{ultra-low-count Poisson regime}:
+\begin{equation}
+  \lambda_{\text{sky}} = B_{\text{FUV}} T_{\text{exp}} \in [0.02,\, 0.15] \ll 1.
+\end{equation}
+From Equation~\eqref{eq:poisson_pmf}, the fraction of empty sky pixels that legitimately register \emph{exactly zero photons} is:
+\begin{equation}
+  P(k = 0 \mid \lambda_{\text{sky}}) = e^{-\lambda_{\text{sky}}} \approx 1 - \lambda_{\text{sky}} \in [86\%,\, 98\%].
+\end{equation}
+Because $P(k = 0) > 0.5$ whenever $\lambda_{\text{sky}} < \ln 2 \approx 0.693$, the discrete distribution is severely right-skewed and concentrated at $k=0$. This immediately invalidates two common astronomical heuristics:
+
+\begin{enumerate}[leftmargin=1.4em]
+  \item \textbf{Raw Median Collapse:} For any $\lambda_{\text{sky}} < \ln 2$, the median of $\{k_{i,j}\}$ is identically $0$. While zero is closer to $\lambda_{\text{sky}}$ than $1$, it systematically underestimates the true sky rate by $100\%$, leaving a residual positive pedestal $B_{\text{FUV}} > 0$ that corrupts faint outer-disk surface brightness profiles.
+  \item \textbf{Zero-Exclusion Catastrophe:} In standard CCD/FITS pipelines, programmers often filter out zero-valued pixels (\texttt{border[border != 0]}) to exclude masked NaN/padding regions outside the sensor footprint. On a photon-counting MCP frame, \emph{zeros are not missing data---they are valid zero-photon measurements!} Excluding $k=0$ conditions the Poisson distribution on $k \ge 1$ (a \emph{zero-truncated Poisson distribution}), destroying unbiasedness.
+\end{enumerate}
+
+\section{Formal Proof of the $10\times$--$36\times$ Zero-Exclusion Sky Bias}
+\label{sec:sky_bias_proof}
+
+\begin{derivebox}[Theorem 1.1: Zero-Truncated Poisson Sky-Bias Factor]
+Let $K \sim \operatorname{Poisson}(\lambda)$ with $\lambda = B_{\text{FUV}} T_{\text{exp}} > 0$, and let $I = K / T_{\text{exp}}$ be the calibrated pixel intensity.
+\begin{enumerate}[leftmargin=1.4em]
+  \item \textbf{Unbiasedness of the Full Sample Mean:} Including all finite border pixels (zeros retained), the sample mean $\hat{B}_{\text{mean}} = \frac{1}{N} \sum_{n=1}^N I_n$ satisfies:
+  \begin{equation}
+    \mathbb{E}[\hat{B}_{\text{mean}}] = \frac{1}{T_{\text{exp}}}\mathbb{E}[K] = \frac{\lambda}{T_{\text{exp}}} = B_{\text{FUV}}, \qquad \operatorname{Var}(\hat{B}_{\text{mean}}) = \frac{B_{\text{FUV}}}{N\, T_{\text{exp}}}.
+  \end{equation}
+  Thus $\hat{B}_{\text{mean}}$ is the Uniformly Minimum Variance Unbiased Estimator (UMVUE) of the Poisson sky rate $B_{\text{FUV}}$.
+  \item \textbf{Bias of Zero-Excluded Estimators:} Conditioning on $K \ge 1$ yields the zero-truncated Poisson PMF:
+  \begin{equation}
+    P(K = k \mid K \ge 1) = \frac{\lambda^k e^{-\lambda}}{k!(1 - e^{-\lambda})}, \qquad k \in \{1, 2, 3, \dots\}.
+  \end{equation}
+  Its conditional expectation is:
+  \begin{equation}
+    \mathbb{E}[I \mid K \ge 1] = \frac{1}{T_{\text{exp}}} \sum_{k=1}^{\infty} k \frac{\lambda^k e^{-\lambda}}{k!(1 - e^{-\lambda})} = \frac{B_{\text{FUV}}}{1 - e^{-\lambda}}.
+  \end{equation}
+  Furthermore, whenever $P(K = 1 \mid K \ge 1) = \frac{\lambda e^{-\lambda}}{1 - e^{-\lambda}} > 0.5$ (which holds for all $\lambda < 1.256$), the \textbf{zero-excluded median} collapses identically to one full photon per pixel:
+  \begin{equation}
+    \operatorname{median}(I \mid K \ge 1) = \frac{1}{T_{\text{exp}}} \implies \text{Bias Factor} = \frac{\hat{B}_{\text{excl}}}{B_{\text{FUV}}} = \frac{1}{\lambda} = \frac{1}{B_{\text{FUV}} T_{\text{exp}}}.
+  \end{equation}
+\end{enumerate}
+\end{derivebox}
+
+The consequence of Theorem~1.1 is stark: as $\lambda \to 0$ in short exposures, the zero-excluded median oversubtracts the sky by a multiplicative factor of $1/\lambda$. For $\lambda \in [0.028, 0.10]$, this factor is literally $10\times$ to $36\times$!
+
+\begin{workedbox}[Worked KINETIC Calculation: The \texttt{gal\_007} ($351\text{ s}$) Failure Audit]
+During v2 development of KINETIC, a single test galaxy (\texttt{gal\_007}, originally indexed as Galaxy \#2 in the 48-galaxy pilot split) exhibited an anomalous $50.5\%$ global flux error and $8.39\text{ dB}$ forward PSNR while all deeper exposures achieved $<2.3\%$ error. Inspection of the raw FITS header and border statistics revealed:
+\begin{itemize}[leftmargin=1.4em]
+  \item Exposure time: $T_{\text{exp}} = 351\text{ s}$, so one discrete photon equals $1/T_{\text{exp}} = 2.849 \times 10^{-3}\text{ cps}/\text{px}$.
+  \item Zero-photon pixel fraction in the $6$-pixel outer border: $f_0 = 89.3\%$.
+  \item From $e^{-\lambda} \approx 0.893$, the implied Poisson mean is $\lambda = -\ln(0.893) \approx 0.113\text{ photons}/\text{px}$, corresponding to a true sky rate of:
+  \[
+    B_{\text{true}} = \frac{\lambda}{T_{\text{exp}}} \approx \frac{0.113}{351\text{ s}} \approx 3.22 \times 10^{-4}\text{ cps}/\text{px}.
+  \]
+  \item \textbf{Buggy Zero-Excluded Median (\texttt{border != 0}):} Discarding the $89.3\%$ zero pixels left only $k \ge 1$ events, whose median was identically $1\text{ photon}/\text{px} = 2.85 \times 10^{-3}\text{ cps}/\text{px}$---an \textbf{$8.85\times$--$10\times$ over-subtraction} (and up to $36\times$ on $90\text{ s}$ frames with $96\%$ zeros).
+  \item Subtracting $2.85\times 10^{-3}\text{ cps}/\text{px}$ across all $27\times 27 = 729$ native pixels removed $729 \times 2.53\times 10^{-3} \approx 1.84\text{ cps}$ of spurious flux, driving the entire outer galaxy deeply negative and breaking downstream positivity clamping.
+  \item \textbf{Physics Fix (\texttt{photon\_counting=True}):} Retaining all finite border pixels (including zeros) and computing the $3\sigma$-clipped mean (\texttt{sigma\_clipped\_stats(..., sigma=3.0, maxiters=5)}) recovered $\hat{B}_{\text{mean}} \approx 3.2\times 10^{-4}\text{ cps}/\text{px}$, restoring strictly positive integrated flux across \textbf{$193/193$ ($100\%$)} of the catalog!
+\end{itemize}
+\end{workedbox}
+
+\begin{figure}[H]
+  \centering
+  \includegraphics[width=0.96\textwidth]{../../outputs/figures/galaxy2_poisson_failure_audit.png}
+  \caption{Short-exposure Poisson sky-subtraction diagnostic audit. Filtering zero-photon pixels on an MCP frame with $89.3\%$ legitimate zeros biases the sky estimator to $1\text{ photon}/\text{px}$ ($10\times$--$36\times$ too high), driving the sky-subtracted cutout deeply negative. Switching to the sigma-clipped mean over all finite border pixels eliminates the bias and reduces negative-flux frames to $0/193$.}
+  \label{fig:poisson_audit}
+\end{figure}
+
+\section{Sigma-Clipped Mean vs.\ Unclipped Mean in Astronomical Borders}
+
+Why does KINETIC use a $3\sigma$-clipped mean (\texttt{sky\_sigma\_clip: 3.0}, \texttt{maxiters=5}) rather than an unclipped sample mean for \texttt{photon\_counting=True}?
+
+In real galaxy cutouts of size $39.60'' \times 39.60''$, the outer $6$-pixel native border can occasionally intersect a foreground UV-bright star or a companion tidal dwarf galaxy with $k \gg 10$ photons. Because the unclipped mean has a breakdown point of $0\%$, a single foreground star biases $\hat{B}_{\text{mean}}$ upward. Iterative $3\sigma$ clipping rejects genuine bright interloper sources while retaining both the $k=0$ sky floor and the $k=1$ Poisson sky tail.
+
+Note a subtle edge case: if $\lambda_{\text{sky}}$ is extremely small ($\lambda < 0.05$), the standard deviation $\sigma_{\text{sky}} = \sqrt{\lambda}/T_{\text{exp}}$ satisfies $3\sigma_{\text{sky}} < 1/T_{\text{exp}}$ whenever $\lambda < 1/9 \approx 0.111$. In that ultra-sparse regime, $3\sigma$ clipping can clip $k=1$ sky photons if run too aggressively, converging toward $0$ (still bounded within $0 \le \hat{B} \le B_{\text{true}}$, never catastrophically over-subtracting by $10\times$--$36\times$!). For all $193$ galaxies in KINETIC, our audit confirms $0/193$ negative-flux frames and unbiased border residuals.
+
+\section{Full 193-Galaxy Exposure and SNR Catalog Audit}
+
+Before any model training, \texttt{src/fits\_inspector.py} and our dataset audit verify the physical integrity of all $193$ paired GALEX FUV + SDSS $r$-band (+ GALEX NUV) post-merger and control galaxies:
+
+\begin{table}[H]
+\centering
+\caption{Physical Integrity and Exposure Audit of the 193-Galaxy KINETIC Catalog.}
+\renewcommand{\arraystretch}{1.15}
+\begin{tabularx}{\textwidth}{l l X}
+\toprule
+\textbf{Audit Metric} & \textbf{Observed Value} & \textbf{Physical Interpretation} \\
+\midrule
+Total Paired Galaxies & $193$ unique objects & Complete FUV + SDSS $r$-band (+ NUV staged) coverage \\
+FUV \texttt{EXPTIME} Range & $90.0\text{ s}$ -- $30{,}867.3\text{ s}$ & Spans shallow AIS ($90\text{ s}$) to ultra-deep DIS ($>30\text{ ks}$) \\
+Median FUV \texttt{EXPTIME} & $214.1\text{ s}$ & Dominantly low-count Poisson regime ($85\%$--$96\%$ sky zeros) \\
+Zero-Exposure Frames & $0 / 193$ ($0.0\%$) & Every frame carries valid positive integration time \\
+Negative-Flux Frames & $0 / 193$ ($0.0\%$) & Verified after \texttt{photon\_counting=True} sky fix \\
+High-SNR Detections & $191 / 193$ ($99.0\%$) & Central-aperture $\text{peak SNR} \ge 4.8$ \\
+UV-Faint Stress Cases & $2 / 193$ (\texttt{gal\_189}, \texttt{gal\_111}) & Optical-bright / UV-quenched galaxies testing anti-hallucination \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\begin{astrobox}[Quenched Galaxies (\texttt{gal\_189}, \texttt{gal\_111}) as Anti-Hallucination Stress Tests]
+In extragalactic astrophysics, a red-and-dead elliptical or post-starburst quenched galaxy can be extremely bright in SDSS $r$-band (massive old stellar population) while exhibiting almost zero GALEX FUV emission (no O/B stars younger than $100\text{ Myr}$). The two low-FUV-SNR systems in our catalog (\texttt{gal\_189} and \texttt{gal\_111}) are deliberately retained rather than discarded: they serve as natural stress tests ensuring KINETIC's SPADE modulator and anti-optical-leakage loss do not hallucinate fake UV star formation from bright optical bulges. In Earth Observation, this is directly analogous to a dry concrete roof that is bright in optical VNIR imagery yet lacks moisture absorption in SWIR or vegetation signal in NIR.
+\end{astrobox}

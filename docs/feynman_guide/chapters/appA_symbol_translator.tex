@@ -1,0 +1,63 @@
+\chapter{Rosetta Stone: Astro $\leftrightarrow$ Earth Observation $\leftrightarrow$ SciML}
+
+One of the superpowers of a physicist working across astrophysics, Earth Observation (EO), and Scientific Machine Learning (SciML) is realizing that all three fields solve the \textbf{exact same differential equations and inverse problems}---they just use different dictionaries! Use this Rosetta Stone to translate fluently between them.
+
+\section{Concept Translator Across Three Domains}
+
+\renewcommand{\arraystretch}{1.25}
+\begin{longtable}{@{}p{0.29\textwidth}p{0.31\textwidth}p{0.34\textwidth}@{}}
+\toprule
+\textbf{Astrophysics (KINETIC)} & \textbf{Earth Observation (EO)} & \textbf{SciML / Inverse Problems} \\
+\midrule
+\endfirsthead
+\toprule
+\textbf{Astrophysics (KINETIC)} & \textbf{Earth Observation (EO)} & \textbf{SciML / Inverse Problems} \\
+\midrule
+\endhead
+GALEX FUV ($4.2''$, $1.5''/\text{px}$) & MODIS $500\text{ m}$ / Landsat Thermal $100\text{ m}$ & Coarse target modality $Y_{\text{LR}}$ \\
+SDSS $r$-band ($1.3''$, $0.396''/\text{px}$) & Sentinel-2 $10\text{ m}$ / Cartosat Panchromatic & High-resolution structural guide $I_g$ \\
+RA / Dec celestial sphere & WGS84 Latitude / Longitude & Spherical coordinate manifold \\
+TAN WCS tangent plane & UTM map projection & Flat 2D grid co-registration \\
+Plate scale ($0.396''/\text{px}$) & Ground Sample Distance (GSD) & Spatial sampling interval $\Delta x$ \\
+MCP photon-counting sky ($\mu < 1$) & Dark-current / low-radiance SWIR & Sparse Poisson zero-inflated regime \\
+Moffat PSF ($\beta=2.5$, $31\times 31$) & Sensor MTF / PSF kernel & Linear blur operator $H$ \\
+$4\times 4$ flux-conserving sum pool & Area-weighted coarse aggregation & Decimation operator $\mathcal{D}_{4\times}$ \\
+Total CPS flux conservation & Surface reflectance / energy conservation & Hard projection layer $\sum \hat{X} = \sum X$ \\
+Outskirt annulus ($4''$--$16''$) & Regional parcel / watershed budget & Localized conservation mask $\mathcal{M}_{\text{ann}}$ \\
+Luptitude ($\operatorname{asinh}(x/s)$) & SAR dB / log-radiance stretch & Invertible dynamic-range bijection \\
+12-step Richardson--Lucy & Iterative MTF deconvolution & Physics-unrolled warm start (Stage~1) \\
+Dual-branch SPADE modulator & Guided cross-band pan-sharpening & Bounded FiLM/SPADE conditioning \\
+Optical-to-UV flux leakage & Albedo-to-thermal leakage & Cross-modal hallucination artifact \\
+Half-light radius $R_e$ sharpening & Ground-Resolved Distance (GRD) & Structural sharpness recovery metric \\
+Synthetic Wald Protocol & Wald's Protocol (1997) & Self-consistent reduced-resolution test \\
+Radiometric drift guardrail & Onboard calibration verification & Post-quantization physics regression gate \\
+\bottomrule
+\end{longtable}
+
+\section{Mathematical Symbol Cheat Sheet}
+
+\renewcommand{\arraystretch}{1.22}
+\begin{longtable}{@{}p{0.22\textwidth}p{0.74\textwidth}@{}}
+\toprule
+\textbf{Symbol} & \textbf{Exact Meaning in KINETIC} \\
+\midrule
+\endfirsthead
+\toprule
+\textbf{Symbol} & \textbf{Exact Meaning in KINETIC} \\
+\midrule
+\endhead
+$X_{\text{HR}},\ X_{\text{pred}}$ & High-resolution ($100\times 100$, $0.396''/\text{px}$) FUV flux map in linear CPS/px. \\
+$Y_{\text{LR}},\ Y_{\text{obs}}$ & Coarse ($25\times 25$, $1.584''/\text{px}$) observed GALEX FUV flux map in CPS/px. \\
+$I_r$ & Arcsinh-stretched $100\times 100$ SDSS $r$-band optical structural guide. \\
+$H_{\text{Moffat}}$ & Unit-sum $31\times 31$ 2D Moffat PSF kernel ($\text{FWHM}=4.2''$, $\beta=2.5$). \\
+$\mathcal{A}(\cdot)$ & Differentiable forward operator: $\mathcal{D}_{4\times}(H_{\text{Moffat}} \ast \cdot)$. \\
+$\mu,\ T_{\text{exp}}$ & Mean Poisson photon count per sky pixel; GALEX exposure time (\texttt{EXPTIME}, s). \\
+$D_4$ & 8-element dihedral symmetry group of a square (4 rotations $\times$ 2 flips). \\
+$s,\ u$ & Luptitude softening scale ($s = 0.05 \times \max(X_{\text{RL}})$) and transformed value $u = \operatorname{asinh}(X/s)$. \\
+$\gamma,\ \beta$ & SPADE spatial affine modulation maps: $\gamma \in [0.5, 1.5]$, $\beta \in [-0.25, +0.25]$. \\
+$\Delta u$ & Bounded Luptitude residual output by Stage~2 U-Net: $\Delta u \in [-0.45, +0.45]$. \\
+$\partial_x,\ \partial_y$ & Horizontal and vertical discrete spatial finite differences (structural gradients). \\
+$R_e,\ \Delta R_e$ & Half-light radius enclosing $50\%$ of galaxy flux; percentage sharpening $(R_e^{\text{init}} - R_e^{\text{pred}})/R_e^{\text{init}}$. \\
+$\text{FE}$ & Flux Error percentage: $|\sum \hat{F} - \sum F_{\text{obs}}| / \sum F_{\text{obs}} \times 100\%$. \\
+\bottomrule
+\end{longtable}

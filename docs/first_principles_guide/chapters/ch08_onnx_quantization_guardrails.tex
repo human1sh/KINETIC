@@ -1,0 +1,85 @@
+\chapter{ONNX Graph Lowering, INT8 Quantization Bounds, and Radiometric Guardrails}
+\label{ch:onnx}
+
+\section{ONNX Opset-18 Graph Lowering and Constant Folding}
+
+Operational scientific pipelines---whether processing millions of archival galaxy cutouts on CPU clusters or running onboard satellite edge inference---require decoupling trained physics models from the PyTorch runtime. In \texttt{src/export\_onnx.py}, KINETIC exports the full 3-stage \texttt{KineticNet} (including all $12$ unrolled Richardson--Lucy steps, the exact elementary Luptitude bijection, the dual-branch SPADE U-Net, and the Stage-3 flux-conservation projection) to a single self-contained ONNX opset-18 graph (\texttt{kinetic\_net.onnx}):
+\begin{itemize}[leftmargin=1.4em]
+  \item \textbf{Constant Folding (\texttt{do\_constant\_folding=True}):} The fixed $31\times 31$ Moffat PSF buffer $H$, its spatial adjoint $H^\top$, and the $3\times 3$ Sobel filters $S_x, S_y$ are folded directly into static graph initializers.
+  \item \textbf{Dynamic Spatial Axes:} Declaring \texttt{batch}, \texttt{height}, and \texttt{width} as dynamic axes permits inference on arbitrary cutout sizes (provided $H, W$ are divisible by $4$ for the 2-level encoder pooling).
+  \item \textbf{Zero Custom Ops:} Because Chapter~\ref{ch:architecture} reparameterized $\operatorname{asinh}(z) = \ln(z + \sqrt{z^2+1})$ and $\sinh(u) = \frac{1}{2}(e^u - e^{-u})$, the exported graph uses exclusively standard opset-18 operators (\texttt{Conv}, \texttt{GroupNormalization}, \texttt{Sigmoid}, \texttt{Mul}, \texttt{Tanh}, \texttt{Log}, \texttt{Sqrt}, \texttt{Exp}, \texttt{ReduceSum}, \texttt{Div}).
+\end{itemize}
+
+\section{Asymmetric Affine INT8 Quantization Error Analysis}
+
+To evaluate compact edge deployment, \texttt{export\_and\_benchmark\_onnx} applies dynamic post-training weight quantization (\texttt{quantize\_dynamic}, \texttt{QuantType.QUInt8}), compressing all convolutional weight tensors $W \in \mathbb{R}^{C_{\text{out}} \times C_{\text{in}} \times k \times k}$ from 32-bit IEEE-754 floating point to 8-bit unsigned integers $W_q \in \{0, 1, \dots, 255\}$.
+
+\begin{derivebox}[First-Principles Derivation: Asymmetric Affine Quantization Error Bound]
+For a weight tensor $W$ with dynamic range $[w_{\min}, w_{\max}]$, the asymmetric affine quantization scale $\Delta_w$ and zero-point $z_w \in \{0, \dots, 255\}$ are:
+\begin{equation}
+  \Delta_w = \frac{w_{\max} - w_{\min}}{255}, \qquad z_w = \operatorname{round}\!\left(-\frac{w_{\min}}{\Delta_w}\right).
+\end{equation}
+Quantization and dequantization map each weight $w$ to $\hat{w} = \Delta_w (q - z_w)$ where $q = \operatorname{clip}(\operatorname{round}(w/\Delta_w) + z_w, 0, 255)$. The pointwise quantization error $\delta w = \hat{w} - w$ is bounded deterministically by:
+\begin{equation}
+  |\delta w| \le \frac{\Delta_w}{2} = \frac{w_{\max} - w_{\min}}{510}, \qquad \operatorname{Var}(\delta w) \approx \frac{\Delta_w^2}{12}.
+  \label{eq:quant_error_bound}
+\end{equation}
+Across a convolutional layer with $N_{\text{fan}} = C_{\text{in}} k^2$ weights and activation RMS $\sigma_a$, the output perturbation variance scales as $\sigma_{\text{out}}^2 \approx N_{\text{fan}} \sigma_a^2 \Delta_w^2 / 12$.
+\end{derivebox}
+
+\section{Radiometric Drift Propagation Through Stage 3 ($\Pi_{\text{flux}}$)}
+
+Why does INT8 quantization---which routinely causes $1\%$--$5\%$ radiometric bias in unconstrained super-resolution networks---incur only \textbf{$0.0002\%$ global flux drift} in KINETIC?
+
+The answer lies in the exact physics of Stages 1--3:
+\begin{enumerate}[leftmargin=1.4em]
+  \item \textbf{Stage 1 (Unrolled RL)} remains in FP32 and executes exact Moffat convolutions, preserving the $4.2''$ physical warm start without quantization noise.
+  \item \textbf{Stage 2 (Luptitude Residual)} bounds quantization perturbations $\delta(\Delta u)$ inside the smooth $\tanh$ saturation envelope ($|\Delta u| \le 0.45$). Even a layerwise weight perturbation of $\sim 10^{-3}$ produces a tiny Luptitude shift $|\delta u| \sim 10^{-4}$, translating to $\max |\hat{x}_{\text{INT8}} - \hat{x}_{\text{FP32}}| = 1.65 \times 10^{-4}\text{ cps}/\text{px}$.
+  \item \textbf{Stage 3 ($\Pi_{\text{flux}}$)} executes in FP32 at the output of the graph! Any global multiplicative bias introduced by INT8 weight rounding in the U-Net is \emph{analytically divided out} by the projection $\hat{x} = \tilde{x} \cdot (F_{\text{target}} / \sum \tilde{x})$, mathematically guaranteeing near-zero global flux drift!
+\end{enumerate}
+
+\section{Explicit Radiometric Drift Guardrail and CPU Latency Benchmark}
+
+Rather than blindly accepting a quantized model based on file size, \texttt{src/export\_onnx.py} audits every exported runtime across all $24$ held-out test galaxies against an explicit \textbf{radiometric drift guardrail}:
+\begin{equation}
+  \text{ACCEPT} \;\Longleftrightarrow\;
+  \bigl|\text{FE}_{\text{global}}^{\text{quant}} - \text{FE}_{\text{global}}^{\text{FP32}}\bigr| \le 0.5\%
+  \;\wedge\;
+  \bigl|\text{FE}_{\text{outskirt}}^{\text{quant}} - \text{FE}_{\text{outskirt}}^{\text{FP32}}\bigr| \le 0.5\%
+  \;\wedge\;
+  \bigl|\text{PSNR}^{\text{quant}} - \text{PSNR}^{\text{FP32}}\bigr| \le 0.5\text{ dB}.
+\end{equation}
+If a quantized model breaches any threshold, the pipeline automatically rejects and deletes the artifact.
+
+\begin{table}[H]
+\centering
+\caption{Apples-to-Apples CPU Deployment Benchmark ($100\times 100$ Full Galaxy, $10$ Warmup + $60$ Timed Runs, Audited on All $24$ Held-Out Test Galaxies).}
+\label{tab:onnx_bench}
+\scriptsize
+\renewcommand{\arraystretch}{1.22}
+\begin{tabularx}{\textwidth}{l c c c c c c c c l}
+\toprule
+\textbf{Runtime / Precision} & \textbf{Size} & \textbf{Mean} & \textbf{p95} & \textbf{FPS} & \textbf{Max Diff} & \textbf{Glob FE} & \textbf{Flux Drift} & \textbf{Fwd PSNR} & \textbf{Guardrail} \\
+ & (MB) & (ms) & (ms) & & & (\%) & (\%) & (dB) & \\
+\midrule
+PyTorch FP32 (\texttt{.pt}) & 4.94 & 61.15 & 87.77 & 16.35 & baseline & 0.392\% & baseline & 25.65 & baseline \\
+\textbf{ONNX Runtime FP32} & 5.00 & \textbf{60.99} & \textbf{86.47} & \textbf{16.40} & $1.16\times 10^{-7}$ & \textbf{0.392\%} & \textbf{0.0000\%} & \textbf{25.65} & \textbf{ACCEPTED (Rec. CPU)} \\
+\textbf{ONNX Runtime INT8} & \textbf{1.53} & 116.65 & 142.70 & 8.57 & $1.65\times 10^{-4}$ & \textbf{0.392\%} & \textbf{0.0002\%} & \textbf{25.66} & \textbf{ACCEPTED ($3.27\times$ Compact)} \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\begin{pitfallbox}[Hardware-Aware Latency Analysis: Why Dynamic INT8 Is Slower Than FP32 on Non-VNNI CPUs]
+Notice an essential systems-engineering finding in Table~\ref{tab:onnx_bench}: while dynamic INT8 compresses disk footprint by \textbf{$3.27\times$} ($5.00\text{ MB} \to 1.53\text{ MB}$) with virtually zero radiometric drift ($0.0002\%$ flux drift, $+0.01\text{ dB}$ PSNR drift), its mean CPU latency increases from $60.99\text{ ms}$ ($16.40\text{ FPS}$) to $116.65\text{ ms}$ ($8.57\text{ FPS}$). Why?
+\begin{itemize}[leftmargin=1.4em]
+  \item On x86 CPUs lacking hardware AVX-512 VNNI (\texttt{VPDPBUSD}) or ARM NEON \texttt{SDOT} instructions, ONNX Runtime's \texttt{ConvInteger} dynamic-quantization kernels must execute runtime FP32$\to$UINT8 activation quantization, integer accumulation, and UINT8$\to$FP32 dequantization at every convolutional block, incurring overhead that outweighs FP32 AVX2 FMA throughput on lightweight $32$-channel networks.
+  \item \textbf{Deployment Recommendation:} Deploy \textbf{ONNX Runtime FP32} ($60.99\text{ ms}$, $16.40\text{ FPS}$, $0.0000\%$ drift) on standard x86 CPUs, and deploy \textbf{ONNX Runtime INT8} ($1.53\text{ MB}$, $0.0002\%$ drift) on flash-constrained satellite/edge accelerators (ARM Cortex-A with \texttt{SDOT}, Intel VNNI, or Qualcomm Hexagon DSPs).
+\end{itemize}
+\end{pitfallbox}
+
+\begin{figure}[H]
+  \centering
+  \includegraphics[width=0.95\textwidth]{../../outputs/figures/onnx_latency_benchmark.png}
+  \caption{CPU latency, model footprint, and radiometric drift guardrail comparison across PyTorch FP32, ONNX Runtime FP32, and ONNX Runtime INT8 on $100\times 100$ galaxy cutouts.}
+  \label{fig:onnx_bench}
+\end{figure}

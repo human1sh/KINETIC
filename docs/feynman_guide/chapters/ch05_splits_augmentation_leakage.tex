@@ -1,0 +1,110 @@
+\chapter{Don't Fool Yourself: Splits, $D_4$ Symmetries \& Unit Tests}
+
+\section{The Story: The First Principle of Science (Feynman's Warning)}
+
+Richard Feynman famously told Caltech graduates: \emph{``The first principle is that you must not fool yourself---and you are the easiest person to fool.''}
+
+In machine learning for imaging, it is shockingly easy to fool yourself into thinking your model is a genius when it has really just memorized the exam answers. Before writing a single line of \texttt{KineticNet}, we engineered three ironclad scientific guardrails in \texttt{src/dataset.py} and \texttt{tests/test\_psf\_physics.py}:
+\begin{enumerate}[leftmargin=1.5em]
+  \item \textbf{Galaxy-level, mass-stratified train/val/test splits} ($145 / 24 / 24$ across $193$ galaxies).
+  \item \textbf{Exact $D_4$ dihedral flux-preserving data augmentation} ($8\times$ geometric symmetry).
+  \item \textbf{Automated \texttt{pytest} physics invariants} ($5/5$ tests passing on every code change).
+\end{enumerate}
+
+\section{Why Patch-Level Splitting Is Cheating---And Why Mass Stratification Matters}
+
+Suppose you have 193 galaxies, and you chop each galaxy into 12 overlapping $64\times 64$ crops ($2{,}316$ patches total). If you randomly shuffle all $2{,}316$ patches and put $75\%$ in training and $12.5\%$ in testing, \textbf{almost every test galaxy also appeared in the training set}, just shifted by 8 pixels! The model memorizes that specific galaxy's star-formation knots and reports an artificially inflated PSNR. That silent disaster is called \textbf{data leakage}.
+
+KINETIC strictly splits at the \textbf{galaxy level} (\texttt{create\_galaxy\_splits} in \texttt{src/dataset.py}):
+\begin{itemize}[leftmargin=1.5em]
+  \item \textbf{Training set:} $145$ galaxies ($75.1\%$).
+  \item \textbf{Validation set:} $24$ galaxies ($12.4\%$) --- used to pick the best checkpoint.
+  \item \textbf{Held-out Test set:} $24$ galaxies ($12.4\%$) --- locked away until final evaluation.
+\end{itemize}
+Zero galaxy IDs appear in more than one split (\texttt{len(tr \& te) == 0}).
+
+Even better: galaxies vary enormously in size, brightness, and morphology depending on their stellar mass ($\log M_\star / M_\odot$). If a blind random draw accidentally puts mostly bright, massive spirals in the test set and faint dwarfs in validation, your metrics will be noisy and unfair. Therefore, we sort our 193 galaxies into \textbf{stellar-mass quantile bins (\texttt{log\_mass})} and draw the $75\% / 12.5\% / 12.5\%$ split proportionally from \emph{every} mass bin. Every split is a fair miniature replica of the entire 193-galaxy universe!
+
+\begin{figure}[H]
+\centering
+\begin{tikzpicture}[scale=0.92]
+  % Full catalog bar
+  \draw[fill=SoftBg,draw=PrimaryNavy,thick,rounded corners=3pt] (0,2.4) rectangle (11.6,3.3);
+  \node[PrimaryNavy,font=\small\bfseries] at (5.8,2.85) {193 Paired Archival Galaxies (Sorted into \texttt{log\_mass} Quantile Strata)};
+
+  % Arrows down
+  \draw[-{Stealth[length=2.5mm]},thick,PrimaryNavy] (3.0,2.4) -- (3.0,1.5);
+  \draw[-{Stealth[length=2.5mm]},thick,AccentTeal] (8.2,2.4) -- (8.2,1.5);
+  \draw[-{Stealth[length=2.5mm]},thick,AstroPurple] (10.5,2.4) -- (10.5,1.5);
+
+  % Train / Val / Test boxes
+  \draw[fill=ToyBg,draw=ToyGreen,thick,rounded corners=3pt] (0,0.3) rectangle (7.4,1.5);
+  \node[ToyGreen,font=\small\bfseries,align=center] at (3.7,0.9) {\textbf{Train: 145 Galaxies (75.1\%)}\\$D_4$ 8-fold augmentation ($\sim 290$ views/epoch)};
+
+  \draw[fill=CheckBg,draw=AccentTeal,thick,rounded corners=3pt] (7.6,0.3) rectangle (9.5,1.5);
+  \node[AccentTeal,font=\scriptsize\bfseries,align=center] at (8.55,0.9) {\textbf{Val: 24}\\(12.4\%)};
+
+  \draw[fill=AstroBg,draw=AstroPurple,thick,rounded corners=3pt] (9.7,0.3) rectangle (11.6,1.5);
+  \node[AstroPurple,font=\scriptsize\bfseries,align=center] at (10.65,0.9) {\textbf{Test: 24}\\(12.4\%)};
+
+  % Zero overlap badge
+  \node[WarnAmber,font=\scriptsize\bfseries] at (5.8,-0.25) {Verified by \texttt{pytest}: $\text{Train}\cap\text{Val} = \emptyset$, $\text{Train}\cap\text{Test} = \emptyset$, $\text{Val}\cap\text{Test} = \emptyset$};
+\end{tikzpicture}
+\caption{Leak-free, mass-stratified partitioning of the 193-galaxy KINETIC catalog. Splitting by galaxy ID prevents spatial overlap leakage, while stratifying by \texttt{log\_mass} ensures bright massive mergers and faint compact galaxies are equally represented in Train, Val, and Test.}
+\label{fig:ch05_splits}
+\end{figure}
+
+\section{The $D_4$ Dihedral Group: Free Data Without Violating Physics}
+
+With $145$ training galaxies, a 1.1-million-parameter neural network could easily overfit if it saw every galaxy in the exact same orientation every epoch. In consumer computer vision, people augment photos with random color jitter, brightness shifts, Gaussian blur, or $23^\circ$ rotations.
+
+\textbf{Almost all of those consumer augmentations are illegal in KINETIC!}
+\begin{itemize}[leftmargin=1.5em]
+  \item \textbf{Brightness jitter?} Breaks physical CPS flux calibration!
+  \item \textbf{Random $23^\circ$ rotation?} Requires bilinear interpolation, which adds extra artificial blur and violates the exact $4.2''$ Moffat PSF forward model!
+\end{itemize}
+
+Instead, physics hands us a gorgeous, exact symmetry group: \textbf{the dihedral group $D_4$}---the 8 exact symmetries of a square! Because the universe has no preferred ``up'' or ``left'' direction in space, rotating a galaxy by $0^\circ, 90^\circ, 180^\circ, 270^\circ$ and optionally mirroring it left-to-right produces \textbf{8 physically valid galaxies}:
+\[
+  D_4 = \{I,\ R_{90},\ R_{180},\ R_{270},\ F,\ F R_{90},\ F R_{180},\ F R_{270}\}.
+\]
+Every single element of $D_4$ simply permutes existing pixels with \textbf{zero interpolation}, \textbf{zero blur}, and \textbf{exact machine-precision flux conservation} ($\sum T(X) = \sum X$)! Crucially, we apply the \emph{exact same} $D_4$ transform simultaneously to \texttt{fuv\_hr\_init}, \texttt{fuv\_lr\_obs}, and \texttt{sdr\_hr\_norm} so the co-registered $4\times$ grid alignment remains mathematically locked.
+
+\begin{toybox}[Work It Out By Hand: Verifying Exact Flux Conservation Under $D_4$]
+Take a $2\times 2$ toy galaxy patch:
+\[
+  G = \begin{pmatrix} 1.2 & 3.5 \\ 0.4 & 0.9 \end{pmatrix}, \qquad \sum G = 1.2 + 3.5 + 0.4 + 0.9 = \mathbf{6.0}.
+\]
+Now apply a $90^\circ$ counter-clockwise rotation ($R_{90}$) followed by a horizontal flip ($F$):
+\[
+  R_{90}(G) = \begin{pmatrix} 3.5 & 0.9 \\ 1.2 & 0.4 \end{pmatrix}, \qquad F(R_{90}(G)) = \begin{pmatrix} 0.9 & 3.5 \\ 0.4 & 1.2 \end{pmatrix}.
+\]
+Sum the pixels: $0.9 + 3.5 + 0.4 + 1.2 = \mathbf{6.0}$ (exact!). Notice also that the $31\times 31$ Moffat PSF is radially symmetric ($H(r)$ depends only on $r^2 = x^2 + y^2$), so $D_4$ \textbf{commutes} with the forward physics operator:
+\[
+  \mathcal{A}\big(T(X_{\text{HR}})\big) = T\big(\mathcal{A}(X_{\text{HR}})\big) \qquad \forall\, T \in D_4!
+\]
+\end{toybox}
+
+\section{The 5 Automated Physics Invariants (\texttt{pytest -v})}
+
+Good scientific software does not rely on human memory to catch regressions. In \texttt{tests/test\_psf\_physics.py}, KINETIC encodes 5 executable physics contracts that must pass (`5/5`) before any checkpoint or release is trusted:
+\begin{enumerate}[leftmargin=1.5em]
+  \item \texttt{test\_psf\_kernels\_are\_normalized}: Both Gaussian and Moffat $31\times 31$ kernels sum to $1.0 \pm 10^{-5}$.
+  \item \texttt{test\_forward\_operator\_conserves\_total\_flux}: Convolving and $4\times$ sum-pooling a $64\times 64$ HR source to $16\times 16$ LR conserves total flux to $0.1\%$.
+  \item \texttt{test\_kinetic\_net\_conserves\_flux\_and\_nonnegativity}: Even with untrained random weights, \texttt{KineticNet} outputs strictly non-negative flux ($\ge 0$) and conserves total flux to $10^{-4}$ relative tolerance!
+  \item \texttt{test\_poisson\_sky\_subtraction\_preserves\_zero\_photon\_pixels}: On a simulated $90\%$-zero $300\text{ s}$ GALEX frame, sky estimation stays near $0.00033\text{ cps}$ (never jumping to $0.0033\text{ cps}$) and total galaxy flux remains strictly positive.
+  \item \texttt{test\_galaxy\_splits\_are\_leak\_free}: Confirms $\text{Train}\cap\text{Val} = \text{Train}\cap\text{Test} = \text{Val}\cap\text{Test} = \emptyset$ and $|\text{Train}| + |\text{Val}| + |\text{Test}| = 193$.
+\end{enumerate}
+
+\begin{eobox}[Earth Observation Twin: Spatial Block Splits \& Satellite $D_4$ Augmentation]
+In Earth Observation (\texttt{VISTAR}, \texttt{GEOSAR}), random tile splitting is even more dangerous because adjacent $512\times 512$ tiles share the exact same river, farm, or road! EO pipelines therefore use \textbf{spatial block / watershed / scene-level splits} (analogous to KINETIC's galaxy-level splits) and \textbf{nadir-viewing $D_4$ 8-fold dihedral flips/rotations} (which preserve surface reflectance and GSD without resampling artifacts).
+\end{eobox}
+
+\begin{checkbox}[Test Yourself in 60 Seconds]
+\begin{enumerate}[leftmargin=1.5em]
+  \item Why is rotating a training galaxy by $37^\circ$ harmful in KINETIC, whereas rotating by $90^\circ$ is completely exact?
+  \item Why did KINETIC stratify the $145/24/24$ split by \texttt{log\_mass} instead of using a purely unstratified random split?
+  \item In \texttt{test\_kinetic\_net\_conserves\_flux\_and\_nonnegativity}, how can an \emph{untrained} neural network with random weights already conserve flux to $10^{-4}$?
+\end{enumerate}
+\emph{(Check your answers in Appendix~B!)}
+\end{checkbox}

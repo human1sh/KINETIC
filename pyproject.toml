@@ -1,13 +1,34 @@
 [build-system]
-requires = ["setuptools>=61.0"]
+requires = ["setuptools>=68.0"]
 build-backend = "setuptools.build_meta"
 
 [project]
 name = "kinetic-uv-optofuse"
-version = "0.1.0"
-description = "Physics-guided dual-branch super-resolution fusing GALEX FUV and SDSS r-band imaging"
+version = "1.0.0"
+description = "KINETIC: Physics-Unrolled Cross-Sensor Super-Resolution & Radiometric PSF Deconvolution (GALEX FUV + SDSS r-band)"
 readme = "README.md"
+license = { text = "MIT" }
 requires-python = ">=3.10"
+authors = [
+    { name = "Himanshu Abhay Bhisikar", email = "himanshubhisikar@gmail.com" },
+]
+keywords = [
+    "sciml",
+    "computational-imaging",
+    "psf-deconvolution",
+    "super-resolution",
+    "radiometric-conservation",
+    "galex",
+    "sdss",
+    "earth-observation",
+    "onnx",
+]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+pythonpath = ["."]
+addopts = "-q"
+
+[tool.ruff]
+line-length = 110
+target-version = "py311"

@@ -1,0 +1,21 @@
+cff-version: 1.2.0
+message: "If you use KINETIC in your astronomical imaging, computational imaging, or Earth Observation workflows, please cite it as below."
+type: software
+title: "KINETIC: Kernel-Informed Cross-Band Image Enhancement & Radiometric Transfer"
+authors:
+  - family-names: Bhisikar
+    given-names: Himanshu Abhay
+    orcid: "https://orcid.org/0000-0001-9477-1057"
+repository-code: "https://github.com/human1sh/KINETIC"
+license: MIT
+version: "1.0.0"
+keywords:
+  - Physics-Informed Machine Learning
+  - Computational Imaging
+  - PSF Deconvolution
+  - Cross-Sensor Super-Resolution
+  - GALEX
+  - SDSS
+  - Radiometric Conservation
+  - Earth Observation
+  - ONNX Runtime

@@ -1,0 +1,138 @@
+\chapter{Luptitudes ($\operatorname{asinh}$) \& The Dual-Branch SPADE U-Net}
+
+\section{The Story: The 1,000-to-1 Brightness Problem}
+
+A real merger galaxy is a nightmare for standard neural networks. Its blazing central starburst core might shine at $I_{\text{core}} = 0.050\text{ cps/px}$, while its faint, scientifically priceless tidal tail $12''$ away shines at $I_{\text{tail}} = 0.00005\text{ cps/px}$---a dynamic range spanning \textbf{three orders of magnitude ($1{,}000\times$)}!
+
+If you feed raw linear flux directly into a convolutional neural network:
+\begin{itemize}[leftmargin=1.5em]
+  \item The bright core dominates $99\%$ of the activations and gradients.
+  \item To the network's weights, the faint outer disk ($0.00005$) is virtually indistinguishable from empty black sky ($0.00000$)!
+\end{itemize}
+
+So why not just take $\log(I)$? Because in real sky-subtracted images, background pixels sit right at $I = 0$ (or tiny positive noise), where $\log(0) = -\infty$ explodes!
+
+\section{Luptitudes: Astronomy's Brilliant Invertible $\operatorname{asinh}$ Stretch}
+
+In 1999, SDSS astronomers Robert Lupton, James Gunn, and Alexander Szalay solved this exact problem with a function so beloved in astrophysics that it was nicknamed the \textbf{Luptitude}: the \textbf{inverse hyperbolic sine ($\operatorname{asinh}$)}!
+
+Given an image $x \ge 0$ and a per-galaxy softening scale $s = 0.05 \times \max(x)$ (5\% of the galaxy's peak brightness):
+\[
+  u = \operatorname{asinh}\!\left(\frac{x}{s}\right) = \ln\!\left(\frac{x}{s} + \sqrt{\left(\frac{x}{s}\right)^2 + 1}\right).
+\]
+Look at its two miraculous regimes:
+\begin{enumerate}[leftmargin=1.5em]
+  \item \textbf{Faint outer disk ($x \ll s$):} $\operatorname{asinh}(x/s) \approx x/s$ --- completely \textbf{linear}, smooth, and finite right through $x = 0$! Zero singularities!
+  \item \textbf{Bright starburst core ($x \gg s$):} $\operatorname{asinh}(x/s) \approx \ln(2x/s)$ --- \textbf{logarithmic}, gently compressing the $1{,}000\times$ dynamic range so the core and tidal tails sit comfortably side by side!
+  \item \textbf{Exact analytic inverse ($\sinh$):} Once the U-Net finishes its work in Luptitude space and outputs $u_{\text{out}}$, we map back to exact physical CPS flux with zero information loss:
+  \[
+    x_{\text{pred}} = s \cdot \sinh(u_{\text{out}}) = s \cdot \frac{e^{u_{\text{out}}} - e^{-u_{\text{out}}}}{2}.
+  \]
+\end{enumerate}
+
+At the peak pixel ($x = \text{peak}$, so $x/s = 1/0.05 = 20$), $\operatorname{asinh}(20) = \ln(20 + \sqrt{401}) \approx \mathbf{3.6888795}$---which is the exact magic normalization constant \texttt{u\_in / 3.6888795} you see in \texttt{src/model.py} (line 145), scaling every galaxy's input cleanly into $[0, 1]$!
+
+\begin{pitfallbox}[Watch Out! Real Mistake We Caught: The v2 Linear \texttt{0.35*tanh} Collapse]
+In our prototype \textbf{v2}, we tried predicting a bounded multiplicative linear residual $x_{\text{pred}} = x_{\text{init}} \cdot (1 + 0.35\tanh(\Delta))$. That looked safe on paper, \emph{but it caused a near-identity collapse!} Why? Because a sharp galaxy core needs to jump $2.5\times$--$3.0\times$ higher than its blurred initial value, whereas $+0.35$ capped the maximum boost at $1.35\times$! The model could barely sharpen ($\Delta R_e = +3.75\%$, Wald PSNR stuck at $30.01\text{ dB}$).
+
+Switching to \textbf{Luptitude ($\operatorname{asinh}/\sinh$) space} in v3--v5 fixed this completely: in $\operatorname{asinh}$ space, a small additive residual $\Delta u \in [-0.45, +0.45]$ around the RL warm start corresponds to a smooth multiplicative factor $e^{\pm 0.45} \approx [0.64\times,\ 1.57\times]$ at bright cores \emph{and} gentle linear refinements in faint outskirts!
+\end{pitfallbox}
+
+\begin{toybox}[Work It Out By Hand: Linear vs.\ Luptitude Contrast Ratio]
+Suppose a galaxy has a bright core $x_{\text{core}} = 1.00$ and a faint spiral arm $x_{\text{arm}} = 0.01$ (a \textbf{100:1} contrast ratio). Set $s = 0.05 \times 1.00 = 0.05$.
+\begin{enumerate}[leftmargin=1.5em]
+  \item \textbf{Core in Luptitude space:} $x_{\text{core}} / s = 20.0 \;\Rightarrow\; u_{\text{core}} = \operatorname{asinh}(20) = \mathbf{3.69}$.
+  \item \textbf{Faint arm in Luptitude space:} $x_{\text{arm}} / s = 0.20 \;\Rightarrow\; u_{\text{arm}} = \operatorname{asinh}(0.20) \approx \mathbf{0.199}$.
+  \item \textbf{Sky ($x = 0$):} $u_{\text{sky}} = \operatorname{asinh}(0) = \mathbf{0.000}$.
+\end{enumerate}
+The core-to-arm ratio just dropped from \textbf{100:1} down to a comfortable \textbf{18.5:1}! Now the neural network's convolutional filters can ``see'' the faint outer arm clearly alongside the core, and when we apply $0.05 \sinh(0.199) = 0.0100$ and $0.05 \sinh(3.69) = 1.000$, we recover the exact physical flux!
+\end{toybox}
+
+\section{Inside the Dual-Branch U-Net: Sobel Edges \& SPADE Modulation}
+
+Now comes a subtle astrophysics design question: \emph{How should we feed the sharp $1.3''$ SDSS $r$-band image into the UV network without accidentally copying optical light into the ultraviolet?}
+
+Remember: some galaxies (like old red ellipticals, or dust-choked bulges) are blazingly bright in SDSS $r$-band optical light, yet completely dark in GALEX FUV! If you naively concatenate \texttt{[FUV, SDR]} into a single U-Net input, the network can easily cheat by copying optical bulge brightness straight into the UV output (\textbf{optical-to-UV flux leakage}).
+
+KINETIC solves this with a \textbf{Dual-Branch Architecture} (\texttt{src/model.py}, $\sim 1.1\text{M}$ parameters, \texttt{base\_ch = 32}):
+\begin{enumerate}[leftmargin=1.5em]
+  \item \textbf{Optical Guide Branch (\texttt{guide\_enc1..3}):} Takes the arcsinh-stretched SDSS $r$-band plus its explicit horizontal and vertical \textbf{Sobel spatial gradients} $[I_r,\ \partial_x I_r,\ \partial_y I_r]$ (3 channels). This tells the guide branch \emph{where the structural edges, spiral arms, and tidal ridges live}.
+  \item \textbf{UV Photometric Branch (\texttt{uv\_enc1..3}):} Processes the Luptitude-stretched UV map through 3 encoder scales ($32 \rightarrow 64 \rightarrow 128$ channels) using \texttt{Conv2d} + \texttt{GroupNorm} + \texttt{SiLU} (GroupNorm is chosen instead of BatchNorm because small scientific batch sizes of $8$ make BatchNorm statistics noisy!).
+  \item \textbf{Bounded SPADE Modulation (\texttt{OpticalSpatialModulator}):} At all three spatial scales, the optical branch never adds raw optical pixels to the UV image. Instead, it predicts bounded spatial scale and shift maps $(\gamma, \beta)$:
+  \[
+    \gamma = 1.0 + 0.5\tanh\!\big(W_\gamma g\big) \in [0.5,\ 1.5], \qquad \beta = 0.25\tanh\!\big(W_\beta g\big) \in [-0.25,\ +0.25],
+  \]
+  \[
+    \text{UV}_{\text{mod}} = \text{UV}_{\text{feat}} \odot \gamma + \beta.
+  \]
+  Because $\gamma$ is centered at $1.0$ and tightly bounded, the optical guide acts like a \textbf{gentle structural stencil}---sharpening UV edges where real galaxy arms exist, while physically unable to blast fake UV light into an empty, quenched red bulge!
+\end{enumerate}
+
+\begin{figure}[H]
+\centering
+\begin{tikzpicture}[
+  box/.style={draw=PrimaryNavy,fill=SoftBg,rounded corners=3pt,minimum height=0.75cm,minimum width=2.2cm,font=\scriptsize\bfseries,align=center},
+  gbox/.style={draw=AstroPurple,fill=AstroBg,rounded corners=3pt,minimum height=0.75cm,minimum width=2.2cm,font=\scriptsize\bfseries,align=center},
+  mbox/.style={draw=ToyGreen,fill=ToyBg,rounded corners=3pt,minimum height=0.65cm,minimum width=1.8cm,font=\scriptsize\bfseries,align=center},
+  arr/.style={-{Stealth[length=2.2mm]},thick,PrimaryNavy}
+]
+  % Optical branch (top)
+  \node[gbox] (sdr) at (0,3.0) {SDSS $r$-band\\$[I_r, \partial_x I_r, \partial_y I_r]$};
+  \node[gbox] (ge1) at (3.2,3.0) {\texttt{guide\_enc1}\\(32 ch)};
+  \node[gbox] (ge2) at (6.4,3.0) {\texttt{guide\_enc2}\\(64 ch, $\downarrow 2$)};
+  \node[gbox] (ge3) at (9.6,3.0) {\texttt{guide\_enc3}\\(128 ch, $\downarrow 4$)};
+
+  % SPADE modulators (middle)
+  \node[mbox] (m1) at (3.2,1.6) {SPADE \texttt{mod1}\\$\gamma,\beta$};
+  \node[mbox] (m2) at (6.4,1.6) {SPADE \texttt{mod2}\\$\gamma,\beta$};
+  \node[mbox] (m3) at (9.6,1.6) {SPADE \texttt{mod3}\\$\gamma,\beta$};
+
+  % UV branch (bottom)
+  \node[box] (uv) at (0,0.2) {UV Luptitude\\$u_{\text{in}} / 3.689$};
+  \node[box] (ue1) at (3.2,0.2) {\texttt{uv\_enc1}\\(32 ch)};
+  \node[box] (ue2) at (6.4,0.2) {\texttt{uv\_enc2}\\(64 ch, $\downarrow 2$)};
+  \node[box] (ue3) at (9.6,0.2) {\texttt{uv\_enc3}\\(128 ch, $\downarrow 4$)};
+
+  % Decoder path below
+  \node[box,fill=CheckBg,draw=AccentTeal] (bn) at (9.6,-1.2) {Bottleneck\\(128 ch)};
+  \node[box,fill=CheckBg,draw=AccentTeal] (d2) at (6.4,-1.2) {\texttt{up2 + dec2}\\(64 ch)};
+  \node[box,fill=CheckBg,draw=AccentTeal] (d1) at (3.2,-1.2) {\texttt{up1 + dec1}\\(32 ch)};
+  \node[box,fill=PitfallBg,draw=WarnAmber] (out) at (0,-1.2) {$\Delta u = 0.45\tanh(\cdot)$\\(zero-init!)};
+
+  % Arrows
+  \draw[arr,AstroPurple] (sdr) -- (ge1);
+  \draw[arr,AstroPurple] (ge1) -- (ge2);
+  \draw[arr,AstroPurple] (ge2) -- (ge3);
+
+  \draw[arr,ToyGreen] (ge1) -- (m1);
+  \draw[arr,ToyGreen] (ge2) -- (m2);
+  \draw[arr,ToyGreen] (ge3) -- (m3);
+
+  \draw[arr] (uv) -- (ue1);
+  \draw[arr] (ue1) -- (m1);
+  \draw[arr] (m1.east) -- ++(0.3,0) |- (ue2.west);
+  \draw[arr] (ue2) -- (m2);
+  \draw[arr] (m2.east) -- ++(0.3,0) |- (ue3.west);
+  \draw[arr] (ue3) -- (m3);
+
+  \draw[arr,AccentTeal] (m3.east) -- ++(0.35,0) |- (bn.east);
+  \draw[arr,AccentTeal] (bn) -- (d2);
+  \draw[arr,AccentTeal] (d2) -- (d1);
+  \draw[arr,AccentTeal] (d1) -- (out);
+\end{tikzpicture}
+\caption{Stage~2 of \texttt{KineticNet}: Dual-Branch Luptitude U-Net with Sobel edge extraction and bounded SPADE spatial modulation. The final $1\times 1$ convolution (\texttt{out\_conv}) is zero-initialized so the network starts training at exact $\Delta u = 0$ (the pure 12-step Richardson--Lucy physics solution).}
+\label{fig:ch06_spade_unet}
+\end{figure}
+
+\begin{eobox}[Earth Observation Twin: SAR Decibel Scaling \& Guided Pan-Sharpening]
+In Synthetic Aperture Radar (\texttt{GEOSAR}), raw backscatter spans 4 orders of magnitude from calm water to metal roofs, requiring log/decibel transforms before feeding a U-Net---the exact EO twin of astronomical Luptitudes! Likewise, SPADE-style feature-wise linear modulation (FiLM/SPADE) is the state-of-the-art way to inject high-resolution Sentinel-2 or panchromatic edges into coarse thermal or hyperspectral feature maps without leaking optical albedo into thermal brightness temperature.
+\end{eobox}
+
+\begin{checkbox}[Test Yourself in 60 Seconds]
+\begin{enumerate}[leftmargin=1.5em]
+  \item Why is $\operatorname{asinh}(x/s)$ superior to $\ln(x)$ for sky-subtracted astronomical images?
+  \item Why did KINETIC initialize the weights and bias of \texttt{out\_conv} to exact zero?
+  \item Why do we use \texttt{GroupNorm} instead of \texttt{BatchNorm} inside \texttt{ConvBlock}?
+\end{enumerate}
+\emph{(Check your answers in Appendix~B!)}
+\end{checkbox}

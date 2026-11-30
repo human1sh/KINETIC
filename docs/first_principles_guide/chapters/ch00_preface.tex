@@ -1,0 +1,79 @@
+\chapter*{Preface: Research Lineage, Motivation, and Architectural Roadmap}
+\addcontentsline{toc}{chapter}{Preface: Research Lineage, Motivation, and Architectural Roadmap}
+\markboth{Preface}{Preface}
+
+\section*{0.1 From Radial Star-Formation Profiling at IIA to KINETIC}
+
+Every inverse problem in observational astrophysics and Earth observation (EO) begins with a physical bottleneck. For \textbf{KINETIC} (\textit{Kernel-Informed Cross-Band Image Enhancement \& Radiometric Transfer}), that bottleneck emerged directly during archival ultraviolet--optical galaxy evolution research conducted as a DST-SERB Project Associate--I at the Indian Institute of Astrophysics (IIA), Bengaluru.
+
+In studying how major and minor galaxy mergers trigger or quench star formation across galactic disks, one compares \textbf{recent massive star formation} ($10$--$100\text{ Myr}$ timescales, traced by Far-Ultraviolet [FUV] continuum at $\lambda_{\text{eff}} \approx 1528\text{ \AA}$ from NASA's GALEX mission) against the \textbf{underlying older stellar mass distribution} ($>1\text{ Gyr}$, traced by optical Sloan Digital Sky Survey [SDSS] $r$-band continuum at $\lambda_{\text{eff}} \approx 6231\text{ \AA}$). While SDSS $r$-band delivers median ground-based seeing of $\text{FWHM}_{\text{opt}} \approx 1.3''$ sampled at $0.396''/\text{px}$, GALEX FUV is limited by its Ritchey--Chr\'etien optical point spread function (PSF) and microchannel plate (MCP) delay-line anode to $\text{FWHM}_{\text{FUV}} \approx 4.2''$ sampled at $1.5''/\text{px}$ (and $\approx 5.3''$ in NUV).
+
+\begin{pitfallbox}[The $9''$--$10''$ Aperture Bottleneck in Post-Merger Radial SFR Profiling]
+When constructing azimuthally averaged radial surface-brightness and star-formation rate (SFR) profiles across GALEX FUV and SDSS optical bands, the classical conservative remedy is \emph{PSF homogenization}: convolving the crisp $1.3''$ SDSS image down to the $4.2''$ GALEX resolution and integrating flux inside concentric annuli of width $\Delta r \ge 2\times \text{FWHM}_{\text{FUV}} \approx 9''$--$10''$ to suppress cross-annulus PSF wing contamination. At redshift $z \approx 0.03$--$0.05$ ($1'' \approx 0.6$--$1.0\text{ kpc}$), a $9''$--$10''$ aperture smears together nuclear starbursts ($r < 2\text{ kpc}$), inner bars, spiral arms, and tidal rings into a single unresolved radial bin. Conversely, applying naive black-box super-resolution neural networks (such as perceptual GANs or unconstrained U-Nets) fabricates sharp high-frequency texture at the expense of destroying integrated surface-brightness conservation---introducing $20\%$--$45\%$ photometric flux errors that invalidate physical SFR derivations via the Kennicutt (1998) calibration $\text{SFR}_{\text{FUV}} \propto L_{\text{FUV}}$.
+\end{pitfallbox}
+
+KINETIC was engineered from first principles to break this trade-off: \emph{can we invert the $4.2''$ GALEX Moffat PSF toward the $1.3''$ SDSS scale while strictly conserving integrated and annular photon flux to well under $2\%$ and preventing optical-to-UV morphological hallucination?}
+
+\section*{0.2 Unifying Astrophysics and Earth Observation (SciML)}
+
+Although KINETIC operates on archival GALEX FUV and SDSS $r$-band FITS cutouts of $193$ post-merger and control galaxies, its mathematical formulation is strictly sensor-agnostic. The identical forward imaging operator $y = D_s(H * x) + \varepsilon$ governs multi-sensor fusion across operational Earth Observation satellites:
+
+\begin{astrobox}[Sensor-Agnostic Equivalence: Astrophysics $\leftrightarrow$ Earth Observation]
+\begin{itemize}[leftmargin=1.4em]
+  \item \textbf{GALEX FUV ($4.2''$, $1.5''/\text{px}$) $\leftarrow$ SDSS $r$-band ($1.3''$, $0.396''/\text{px}$)} is mathematically isomorphic to \textbf{Thermal Infrared / MODIS / Sentinel-3 ($30$--$500\text{ m}$)} sharpened by \textbf{Optical VNIR / Sentinel-2 / Cartosat-3 ($1$--$10\text{ m}$)}, or \textbf{Hyperspectral (PRISMA / EnMAP / Pixxel $5$--$30\text{ m}$)} pan-sharpened by a high-resolution panchromatic band.
+  \item \textbf{Integrated Photon Flux Conservation} ($\sum_{i,j} \hat{x}_{i,j} = \sum_{u,v} y_{u,v}$) maps directly to \textbf{Top-of-Atmosphere Radiance / Surface Reflectance Conservation} in pan-sharpening and thermal downscaling: an agricultural evapotranspiration model or mineral abundance inversion fails just as catastrophically under $25\%$ radiance drift as a galactic SFR profile fails under $25\%$ FUV flux drift.
+  \item \textbf{Anti-Optical-Leakage Guardrails} correspond directly to preventing visible-band road or roof edges from hallucinating false thermal hotspots or false spectral absorption features in thermal/hyperspectral fusion (a phenomenon known as \emph{spectral distortion} in Wald's protocol).
+\end{itemize}
+\end{astrobox}
+
+In this sense, KINETIC completes a unified scientific machine learning (SciML) portfolio alongside \texttt{VISTAR} (Cartosat-3 radiometry and watershed detection), \texttt{GEOSAR} (Sentinel-1 SAR physics and flood mapping), and \texttt{LUMEN} (spectral-radiometric representation learning): every component is derived from physical conservation laws rather than heuristic computer-vision recipes.
+
+\section*{0.3 Mathematical Notation and Conventions}
+
+Throughout this monograph, we enforce consistent notation separating continuous sky coordinates from discrete sensor grids, high-resolution (HR) from low-resolution (LR) domains, and physical flux space from arcsinh Luptitude space.
+
+\begin{table}[H]
+\centering
+\caption{Master Mathematical Notation Table for KINETIC.}
+\renewcommand{\arraystretch}{1.18}
+\begin{tabularx}{\textwidth}{>{\bfseries}l l X}
+\toprule
+Symbol & Domain / Units & Physical \& Mathematical Meaning \\
+\midrule
+$(\alpha, \delta)$ & $\text{deg}$ & Equatorial celestial coordinates (Right Ascension, Declination, ICRS/J2000). \\
+$(\xi, \eta)$ & $\text{rad}$ or $\text{arcsec}$ & Standard gnomonic tangent-plane (TAN) projection coordinates. \\
+$\Delta\theta_{\text{HR}}, \Delta\theta_{\text{LR}}$ & $0.396'', 1.584''$ & HR ($100\times 100$) and LR ($25\times 25$) angular pixel scales ($s=4$). \\
+$x \in \mathbb{R}_{\ge 0}^{H\times W}$ & $\text{cps}/\text{px}_{\text{HR}}$ & Latent high-resolution FUV flux map ($H=W=100$, $\text{FOV}=39.60''$). \\
+$y \in \mathbb{R}^{h\times w}$ & $\text{cps}/\text{px}_{\text{LR}}$ & Observed coarse-grid GALEX FUV flux map ($h=w=25$). \\
+$x^{(0)} \in \mathbb{R}^{H\times W}$ & $\text{cps}/\text{px}_{\text{HR}}$ & Reprojected HR FUV initialization (\texttt{fuv\_hr\_init}). \\
+$g \in \mathbb{R}^{H\times W}$ & dimensionless & Arcsinh-normalized HR SDSS $r$-band structural guide (\texttt{sdr\_hr\_norm}). \\
+$H \in \mathbb{R}_{\ge 0}^{K\times K}$ & $\sum H = 1$ & Unit-sum $31\times 31$ Moffat ($\beta=2.5$, $4.2''$ FWHM) PSF convolution kernel. \\
+$H^\top$ & $\sum H^\top = 1$ & Spatial adjoint (180-degree rotated) PSF kernel $H^\top[u,v] = H[-u,-v]$. \\
+$D_s$ & $\mathbb{R}^{H\times W}\to\mathbb{R}^{h\times w}$ & Flux-conserving $s\times s$ sum-pooling downsampling operator ($s=4$). \\
+$\mathcal{A} = D_s \circ \mathcal{C}_H$ & Linear operator & Differentiable forward imaging operator (\texttt{DifferentiablePSFForwardOperator}). \\
+$x_{\text{RL}}^{(K)}$ & $\mathbb{R}_{\ge 0}^{H\times W}$ & $K$-step physics-unrolled Richardson--Lucy warm start ($K=12$). \\
+$b$ & $\text{cps}/\text{px}_{\text{HR}}$ & Luptitude softening parameter, $b = 0.05 \cdot \max(\max_{i,j} x_{\text{RL}}, 10^{-6})$. \\
+$u = \operatorname{asinh}(x/b)$ & dimensionless & Invertible arcsinh Luptitude transform; inverse $x = b\sinh(u)$. \\
+$(\gamma, \beta)$ & dimensionless & Bounded SPADE affine modulation fields: $\gamma\in(0.5, 1.5)$, $\beta\in(-0.25, 0.25)$. \\
+$\Pi_{\text{flux}}$ & Nonlinear map & Differentiable radiometric flux-conservation projection layer (Stage 3). \\
+$R_e$ & $\text{arcsec}$ & Effective half-light radius enclosing $50\%$ of positive flux within $r \le 16''$. \\
+$D_4$ & Order-8 group & Dihedral symmetry group of the square (4 rotations $\times$ 2 reflections). \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\section*{0.4 Monograph Roadmap}
+
+This guide is organized chronologically along the physical pipeline of KINETIC, from raw detector photons to quantized edge deployment:
+
+\begin{itemize}[leftmargin=1.4em]
+  \item \textbf{Chapter 1 (Photon Statistics \& Sky Estimation):} Contrasts microchannel-plate (MCP) Poisson photon counting against Gaussian CCD readout noise, proves the $10\times$--$36\times$ sky-subtraction bias induced by zero-exclusion median estimators on short-exposure GALEX frames (\texttt{gal\_007}, $351\text{ s}$, $89.3\%$ zeros), and audits all $193$ catalog galaxies including quenched stress cases (\texttt{gal\_189}, \texttt{gal\_111}).
+  \item \textbf{Chapter 2 (Astrometry, WCS \& Flux Conservation):} Derives the gnomonic TAN projection equations and Jacobian determinant, establishes the mathematical distinction between surface-brightness interpolation and integrated flux conservation, and derives valid-footprint rescaling.
+  \item \textbf{Chapter 3 (PSF Forward Operator \& Ill-Posedness):} Formulates the continuous-to-discrete imaging operator $y = D_s(H * x) + \varepsilon$, compares Gaussian and Moffat ($\beta=2.5$) modulation transfer functions (MTFs), quantifies the condition number and nullspace of $4.2'' \to 1.3''$ deconvolution, and formalizes Wald's protocol.
+  \item \textbf{Chapter 4 (Richardson--Lucy \& Deep Algorithm Unrolling):} Derives the Richardson--Lucy update from Kullback--Leibler (KL) divergence minimization and Expectation--Maximization (EM), proves positivity and flux invariance, analyzes semi-convergence noise amplification, and motivates $12$-step fixed-kernel unrolling.
+  \item \textbf{Chapter 5 (Luptitude SPADE Architecture):} Analyzes the Lupton et al. (1999) arcsinh bijection and its Jacobian across faint outskirts versus bright cores, derives bounded SPADE affine modulation, computes the exact Jacobian of the differentiable flux-conservation layer, and proves exact elementary \texttt{log}/\texttt{sqrt}/\texttt{exp} ONNX reparameterization.
+  \item \textbf{Chapter 6 (Composite Physics Loss):} Deconstructs all five terms of $\mathcal{L}_{\text{KINETIC}}$: outskirt-weighted $L_1 + L_2$ forward PSF fidelity, directional finite-difference structural gradient consistency ($\partial_x, \partial_y$), global plus $4''$--$16''$ annular flux conservation, edge-aware anisotropic TV, and anti-optical-leakage penalties.
+  \item \textbf{Chapter 7 (Splits, Photometry \& Ablations):} Formalizes mass-stratified leak-free partitioning ($145/24/24$), $D_4$ equivariance, half-light radius $R_e$ and azimuthal surface-brightness estimators, the complete 5-stage architectural ablation ($v1 \to v5$), and the 24-galaxy held-out benchmark against classical baselines and Wald ground truth.
+  \item \textbf{Chapter 8 (ONNX Lowering, INT8 Quantization \& Guardrails):} Analyzes opset-18 graph lowering, asymmetric affine INT8 quantization error bounds, radiometric drift propagation through Stage 3, and CPU FP32 versus non-VNNI INT8 latency profiles.
+  \item \textbf{Appendices A--C:} Complete formal mathematical proofs (Appendix A), a module-by-module equation-to-code mapping across all $12$ source and test files (Appendix B), and $20$ deep technical interview Q\&As tailored for GeoAI, EO, and SciML research roles (Appendix C).
+\end{itemize}

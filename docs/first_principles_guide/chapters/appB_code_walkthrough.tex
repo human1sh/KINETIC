@@ -1,0 +1,40 @@
+\chapter{Module-by-Module Equation-to-Code Walkthrough}
+\label{app:code}
+
+Every equation derived in Chapters~\ref{ch:photon_stats}--\ref{ch:onnx} maps one-to-one to a clean, unit-tested Python module in the KINETIC repository. This appendix serves as a direct architectural cross-reference across all $11$ source modules in \texttt{src/} and the physics test suite in \texttt{tests/}.
+
+\section{Master Pipeline Mapping}
+
+\begin{table}[H]
+\centering
+\caption{One-to-One Mapping Between Mathematical Theory and KINETIC Source Modules.}
+\scriptsize
+\renewcommand{\arraystretch}{1.22}
+\begin{tabularx}{\textwidth}{l l l X}
+\toprule
+\textbf{Module} & \textbf{Key Symbols / Functions} & \textbf{Chapter / Eq.} & \textbf{Core Engineering Responsibility} \\
+\midrule
+\texttt{src/fits\_inspector.py} & \texttt{parse\_filename}, \texttt{extract\_header\_metadata}, \texttt{inspect\_and\_pair\_dataset} & Ch.~\ref{ch:photon_stats} & Pairs $193$ FUV + SDR (+ NUV) FITS cutouts by regex key, audits \texttt{EXPTIME}, pixel scale, \texttt{BUNIT}, \texttt{NaN} fraction, and generates \texttt{paired\_manifest.csv}. \\
+\texttt{src/wcs\_aligner.py} & \texttt{subtract\_border\_sky}, \texttt{build\_common\_target\_wcs}, \texttt{\_flux\_conserving\_rescale}, \texttt{align\_and\_preprocess\_all} & Ch.~\ref{ch:photon_stats}--\ref{ch:wcs_astrometry}, Eqs.~\eqref{eq:tan_xi}--\eqref{eq:flux_rescale} & Applies \texttt{photon\_counting=True} $3\sigma$-clipped mean sky subtraction, builds commensurate $100\times 100$ HR ($0.396''$) and $25\times 25$ LR ($1.584''$) TAN WCS grids, and performs valid-footprint flux rescaling into compressed \texttt{.npz} tensors. \\
+\texttt{src/dataset.py} & \texttt{create\_galaxy\_splits}, \texttt{apply\_d4\_augmentation}, \texttt{KineticMultiModalDataset} & Ch.~\ref{ch:ablation} & Enforces mass-stratified $145/24/24$ leak-free galaxy splits, exact flux-preserving $D_4$ dihedral augmentations, and arcsinh normalization of the SDSS $r$-band guide. \\
+\texttt{src/psf\_physics.py} & \texttt{build\_gaussian\_psf\_kernel}, \texttt{build\_moffat\_psf\_kernel}, \texttt{DifferentiablePSFForwardOperator} & Ch.~\ref{ch:psf_forward}, Eqs.~\eqref{eq:discrete_forward}--\eqref{eq:moffat_alpha} & Constructs unit-sum $31\times 31$ Moffat ($\beta=2.5$, $4.2''$ FWHM) PSF kernels, reflect-padded convolution $\mathcal{C}_H$, and $s^2$-scaled flux-conserving sum pooling $D_4$. \\
+\texttt{src/model.py} & \texttt{ConvBlock}, \texttt{OpticalSpatialModulator}, \texttt{KineticNet.\_unrolled\_rl\_deconv}, \texttt{KineticNet.forward} & Ch.~\ref{ch:rl_unrolling}--\ref{ch:architecture}, Eqs.~\eqref{eq:rl_update}, \eqref{eq:luptitude_bijection}--\eqref{eq:onnx_sinh} & Implements the 3-stage physics-unrolled network: $12$-step detached Moffat RL warm start, exact elementary \texttt{log}/\texttt{sqrt}/\texttt{exp} Luptitude bijection, Sobel-augmented dual-branch SPADE U-Net ($\sim 1.1\text{M}$ params), zero-initialized residual head, and Stage-3 differentiable $\Pi_{\text{flux}}$ layer. \\
+\texttt{src/loss.py} & \texttt{KineticPhysicsLoss}, \texttt{\_edge\_aware\_tv}, \texttt{\_gradient\_leakage\_penalty} & Ch.~\ref{ch:loss}, Eqs.~\eqref{eq:total_loss}--\eqref{eq:loss_leak} & Computes the 5-term composite loss: outskirt-weighted $L_1 + L_2$ forward PSF fidelity, $\partial_x, \partial_y$ structural gradient consistency, global + $4''$--$16''$ radial annulus flux conservation, edge-aware anisotropic TV, and anti-optical-leakage hinge penalty. \\
+\texttt{src/baselines.py} & \texttt{bicubic\_upsample\_flux\_conserving}, \texttt{richardson\_lucy\_deconvolve}, \texttt{wald\_degrade\_hr\_to\_init} & Ch.~\ref{ch:psf_forward}, \ref{ch:rl_unrolling}, \ref{ch:ablation} & Implements apples-to-apples classical baselines (flux-conserving bicubic, $15$-iter Moffat RL) and Wald-protocol synthetic degradation from $1.3''$ SDSS ground truth. \\
+\texttt{src/photometry.py} & \texttt{compute\_radial\_masks}, \texttt{compute\_half\_light\_radius\_arcsec}, \texttt{evaluate\_galaxy\_photometry} & Ch.~\ref{ch:ablation} & Evaluates common-LR-grid global and $4''$--$16''$ outskirt flux errors, HR half-light radius $R_e$ and sharpening $\Delta R_e$, peak boost, and forward LR PSNR/SSIM. \\
+\texttt{src/train.py} & \texttt{train\_and\_evaluate}, \texttt{\_wald\_metrics}, \texttt{evaluate\_test\_suite} & Ch.~\ref{ch:ablation} & Runs \texttt{AdamW} + cosine annealing training ($15$ epochs, full-galaxy $D_4$ views), best validation checkpointing, and the complete 24-galaxy held-out real + Wald + No-Guide ablation benchmark. \\
+\texttt{src/export\_onnx.py} & \texttt{\_benchmark\_callable}, \texttt{\_eval\_runtime\_on\_test\_set}, \texttt{export\_and\_benchmark\_onnx} & Ch.~\ref{ch:onnx}, Eq.~\eqref{eq:quant_error_bound} & Exports ONNX opset-18 FP32, applies dynamic \texttt{QUInt8} quantization, benchmarks CPU latency ($10$ warmup + $60$ runs), and enforces the automatic $\le 0.5\%$ flux / $\le 0.5\text{ dB}$ PSNR radiometric drift guardrail. \\
+\texttt{src/visualize.py} & \texttt{\_arcsinh\_display}, \texttt{\_azimuthal\_profile}, \texttt{generate\_diagnostic\_figures} & Ch.~\ref{ch:photon_stats}, \ref{ch:ablation}, \ref{ch:onnx} & Generates all five 300-DPI publication figures in \texttt{outputs/figures/}. \\
+\texttt{tests/test\_psf\_physics.py} & $5$ \texttt{pytest} unit tests & Ch.~\ref{ch:photon_stats}, \ref{ch:psf_forward}, \ref{ch:architecture}, \ref{ch:ablation} & Automated CI verification of PSF normalization, forward-operator flux conservation, \texttt{KineticNet} positivity \& flux invariance, Poisson zero-preserving sky subtraction, and leak-free galaxy splits ($5/5$ passing). \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\section{Critical Implementation Details Worth Inspecting}
+
+\begin{enumerate}[leftmargin=1.4em]
+  \item \textbf{Zero-Cost Stage-1 Unrolling (\texttt{src/model.py}, lines 132--134):} Wrapping \texttt{self.\_unrolled\_rl\_deconv(uv\_pos)} inside \texttt{with torch.no\_grad():} saves $12\times$ activation memory during backpropagation because the Moffat PSF kernel $H$ is fixed physics, while ONNX tracing still unrolls all $12$ deterministic RL steps into the exported inference graph.
+  \item \textbf{Zero-Initialized Residual Head (\texttt{src/model.py}, lines 101--103):} Setting \texttt{nn.init.zeros\_(self.out\_conv.weight)} and \texttt{bias} guarantees exact RL deconvolution at iteration 0, preventing early-epoch instability and eliminating the near-identity collapse observed in v2.
+  \item \textbf{Common-Grid Photometry Evaluation (\texttt{src/photometry.py}, lines 53--64):} Always comparing \texttt{fuv\_lr\_forward} against \texttt{np.maximum(fuv\_lr\_obs, 0.0)} on the $25\times 25$ LR grid avoids the dimensional and negative-sky mismatch that otherwise produces $\sim 44\%$ spurious flux error at Epoch 1.
+  \item \textbf{Integer-Aligned Patch Cropping (\texttt{src/dataset.py}, lines 111--112, 132):} Enforcing \texttt{y0 = (y0 // 4) * 4} and slicing \texttt{fuv\_lr[y0//4 : y0//4 + ps//4, ...]} guarantees exact sub-pixel alignment between HR patches and their corresponding LR blocks.
+\end{enumerate}

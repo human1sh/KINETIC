@@ -1,0 +1,125 @@
+\chapter*{How to Read This Book \& Complete Glossary}
+\addcontentsline{toc}{chapter}{How to Read This Book \& Complete Glossary}
+\markboth{How to Read This Book \& Glossary}{How to Read This Book \& Glossary}
+
+\section*{The One-Sentence Motto of KINETIC}
+
+\begin{plainbox}[The Golden Law of Scientific Super-Resolution]
+\emph{``In astronomical imaging---and in Earth Observation---a model that sharpens an image but alters the flux has broken the measurement.''}
+\end{plainbox}
+
+If you remember nothing else from this entire book, remember that sentence. A smartphone photo-enhancer is allowed to invent crisp eyelashes or brighten a dull sunset because its only job is to look pleasing to human eyes. A scientific imaging pipeline---whether it measures the star-formation rate of a colliding galaxy 300 million light-years away, or the surface reflectance of a crop field from orbit---is a \textbf{photometer} first and a camera second. Every pixel is a physical energy bucket. Sharpening a blurred blob into a crisp spiral arm is wonderful \emph{only} if the photons you concentrated into that arm came honestly from the surrounding blur, and not from thin air or from another wavelength band.
+
+\section*{The Real Research Bottleneck That Started KINETIC}
+
+During DST-SERB research on galaxy mergers at the Indian Institute of Astrophysics (IIA Bengaluru), we wanted to answer a clean, physical question: \emph{When two galaxies collide and merge, where does the burst of new star formation actually happen?} Does it ignite exclusively in the dense inner nucleus, or do tidal shock waves also light up the faint outer disk and tidal tails?
+
+To measure \textbf{young, massive stars} ($< 100\text{ Myr}$ old), astronomers rely on space-based ultraviolet light---specifically NASA's \textbf{GALEX Far-UV (FUV)} channel ($\lambda \approx 154\text{ nm}$). To see the \textbf{underlying stellar skeleton}---the core, spiral arms, bars, and tidal bridges---we pair it with ground-based \textbf{SDSS $r$-band} optical images ($\lambda \approx 623\text{ nm}$).
+
+And right there, we hit a brutal instrumental brick wall:
+\begin{itemize}[leftmargin=1.5em]
+  \item \textbf{SDSS $r$-band} has a sharp $1.3''$ Point-Spread Function (PSF) and fine $0.396''/\text{px}$ pixels. Across a $40''$ galaxy cutout, SDSS gives us a rich \textbf{$100 \times 100$ pixel} grid.
+  \item \textbf{GALEX FUV} has a blurry $4.2''$ FWHM PSF and coarse $1.5''/\text{px}$ pixels. Across the exact same $40''$ galaxy, GALEX gives us only \textbf{$\sim 27 \times 27$ pixels}!
+\end{itemize}
+
+Look at what that $3.2\times$ resolution gap does to radial star-formation profiles: from the center of a $40''$ galaxy to its edge ($r = 20''$), you can fit only $20'' / 1.5'' \approx 13$ raw pixels, and because each pixel is smeared across a $4.2''$ PSF, concentric photometry physically caps out at \textbf{$\sim 9$--$10$ coarse, heavily blended radial apertures}. The inner $4''$ starburst core spills light straight out into the $4''$--$16''$ outer disk, washing out the exact radial gradient we wanted to measure!
+
+\begin{figure}[H]
+\centering
+\begin{tikzpicture}[scale=0.95]
+  % Left box: GALEX FUV coarse grid
+  \draw[fill=AstroBg,draw=AstroPurple,thick,rounded corners=3pt] (0,0) rectangle (4.6,4.6);
+  \foreach \x in {0.46,0.92,...,4.14} {
+    \draw[AstroPurple!25,thin] (\x,0) -- (\x,4.6);
+    \draw[AstroPurple!25,thin] (0,\x) -- (4.6,\x);
+  }
+  \shade[inner color=AstroPurple!80,outer color=AstroBg] (2.3,2.3) circle (1.55cm);
+  \draw[WarnAmber,thick,dashed] (2.3,2.3) circle (0.55cm);
+  \draw[WarnAmber,thick,dashed] (2.3,2.3) circle (1.05cm);
+  \draw[WarnAmber,thick,dashed] (2.3,2.3) circle (1.55cm);
+  \draw[WarnAmber,thick,dashed] (2.3,2.3) circle (2.05cm);
+  \node[align=center,font=\small\bfseries,AstroPurple] at (2.3,-0.65) {GALEX FUV ($4.2''$ PSF, $1.5''/\text{px}$)\\Only $\sim 27\times 27$ px $\Rightarrow$ 9--10 blurred rings};
+
+  % Arrow in middle
+  \draw[-{Stealth[length=3mm]},ultra thick,PrimaryNavy] (5.0,2.3) -- (7.0,2.3) node[midway,above,font=\small\bfseries,PrimaryNavy]{KINETIC} node[midway,below,font=\scriptsize,AccentTeal]{$4\times$ grid, $\Delta R_e +28.6\%$};
+
+  % Right box: SDSS / KINETIC fine grid
+  \begin{scope}[xshift=7.4cm]
+    \draw[fill=SoftBg,draw=PrimaryNavy,thick,rounded corners=3pt] (0,0) rectangle (4.6,4.6);
+    \foreach \x in {0.23,0.46,...,4.37} {
+      \draw[PrimaryNavy!15,very thin] (\x,0) -- (\x,4.6);
+      \draw[PrimaryNavy!15,very thin] (0,\x) -- (4.6,\x);
+    }
+    % Crisp galaxy core + arms
+    \shade[inner color=AccentTeal!90,outer color=SoftBg] (2.3,2.3) circle (0.65cm);
+    \draw[AccentTeal,ultra thick,smooth] (2.3,2.3) .. controls (3.0,2.8) and (3.5,2.2) .. (3.8,1.5);
+    \draw[AccentTeal,ultra thick,smooth] (2.3,2.3) .. controls (1.6,1.8) and (1.1,2.4) .. (0.8,3.1);
+    \foreach \r in {0.25,0.50,0.75,1.00,1.25,1.50,1.75,2.00} {
+      \draw[ToyGreen!70,thin,dashed] (2.3,2.3) circle (\r cm);
+    }
+    \node[align=center,font=\small\bfseries,PrimaryNavy] at (2.3,-0.65) {KINETIC FUV on SDSS Grid ($0.396''/\text{px}$)\\$100\times 100$ px, $0.392\%$ Global FE, $3.77\%$ Outskirt FE};
+  \end{scope}
+\end{tikzpicture}
+\caption{The 9--10 radial aperture bottleneck that motivated KINETIC. Native GALEX FUV blurs a $40''$ galaxy into roughly $27\times 27$ pixels with a $4.2''$ PSF. KINETIC uses $1.3''$ SDSS $r$-band structural guidance plus exact Moffat PSF physics to deconvolve FUV onto the $100\times 100$ fine grid while conserving total and outer-disk flux.}
+\label{fig:ch00_bottleneck}
+\end{figure}
+
+\begin{eobox}[Earth Observation Twin: MODIS Thermal vs.\ Sentinel-2 / Cartosat Pan-Sharpening]
+Every Earth Observation scientist fights this exact same resolution-vs-physics trade-off!
+\begin{itemize}[leftmargin=1.5em]
+  \item A coarse \textbf{MODIS $500\text{ m}$} or \textbf{Landsat $100\text{ m}$ thermal} channel captures vital physical energy (evapotranspiration, urban heat islands, crop stress), just like GALEX FUV captures young star formation.
+  \item A sharp \textbf{Sentinel-2 $10\text{ m}$} or \textbf{Cartosat-3 $0.28\text{ m}$ panchromatic} band resolves field boundaries and buildings, just like SDSS $r$-band resolves spiral arms and tidal tails.
+  \item Fusing the sharp geometry into the blurry physical band without corrupting the true surface radiance is called \textbf{radiometrically constrained pan-sharpening} (or cross-sensor super-resolution). KINETIC's architecture, loss function, and Wald-protocol benchmark translate 1-to-1 to satellite EO.
+\end{itemize}
+\end{eobox}
+
+\section*{How to Use the Six Colored Boxes in This Book}
+
+Each chapter is written in Richard Feynman's spirit: \emph{never hide behind jargon when a 4-pixel hand calculation makes the truth obvious.} You will see six recurring boxes throughout the book:
+
+\begin{itemize}[leftmargin=1.5em]
+  \item \textcolor{PrimaryNavy}{\textbf{In Plain English}} --- Zero-jargon analogies you could explain over coffee.
+  \item \textcolor{AstroPurple}{\textbf{Astrophysics Link}} --- Connects the math directly to GALEX, SDSS, UVIT, and galaxy evolution.
+  \item \textcolor{EOCyan}{\textbf{Earth Observation Twin}} --- Shows the exact mirror concept in remote sensing (Sentinel-2, MODIS, Cartosat-3, SAR/HSI).
+  \item \textcolor{ToyGreen}{\textbf{Work It Out By Hand}} --- Tiny $1\times 5$ or $3\times 3$ toy grids where you compute the exact algorithm with pencil and paper.
+  \item \textcolor{WarnAmber}{\textbf{Watch Out! Real Mistake We Caught}} --- Genuine bugs from building KINETIC (like the \texttt{gal\_007} 50.5\% Poisson sky catastrophe and the v2 \texttt{0.35*tanh} collapse) so you learn how scientific debugging really works.
+  \item \textcolor{AccentTeal}{\textbf{Test Yourself in 60 Seconds}} --- Quick intuition checks at the end of every chapter, with complete worked solutions in Appendix~B.
+\end{itemize}
+
+\section*{Complete KINETIC Glossary (A--Z)}
+
+\renewcommand{\arraystretch}{1.22}
+\begin{longtable}{@{}p{0.27\textwidth}p{0.69\textwidth}@{}}
+\toprule
+\textbf{Term} & \textbf{Plain-English Meaning in KINETIC} \\
+\midrule
+\endfirsthead
+\toprule
+\textbf{Term} & \textbf{Plain-English Meaning in KINETIC} \\
+\midrule
+\endhead
+\textbf{Aperture Photometry} & Drawing a circle (or ring/annulus) around a galaxy and summing all pixel fluxes inside it to measure total light or outer-disk light. \\
+\textbf{Arcsecond ($''$)} & An angle on the sky equal to $1/3600$ of a degree. SDSS pixels are $0.396''$ wide; GALEX FUV pixels are $\sim 1.5''$ wide. \\
+\textbf{Bicubic Upsampling} & Smooth polynomial interpolation that enlarges a grid ($25\times 25 \rightarrow 100\times 100$) without removing PSF blur. Our weakest classical baseline. \\
+\textbf{CCD (SDSS)} & Charge-Coupled Device: collects analog electron charges in each pixel, has Gaussian readout noise, and almost never has exact zero pixels. \\
+\textbf{CPS (Counts/sec)} & Physical flux unit of GALEX intensity maps: raw photon counts divided by exposure time (\texttt{EXPTIME} in seconds). \\
+\textbf{$D_4$ Dihedral Group} & The 8 exact symmetries of a square (4 rotations $\times$ 2 flips). Every $D_4$ transform preserves total pixel sum to machine precision. \\
+\textbf{Deconvolution} & Undoing optical blur (PSF convolution) to recover the sharper true sky scene. Fundamentally ill-posed in the presence of noise. \\
+\textbf{Forward Operator ($\mathcal{A}$)} & The exact physics simulator that takes a sharp $100\times 100$ HR prediction, blurs it with the $31\times 31$ Moffat PSF, and $4\times$ sum-pools it to $25\times 25$ LR. \\
+\textbf{FWHM} & Full Width at Half Maximum: the diameter of a point source's blurred spot at $50\%$ of its peak height ($4.2''$ for GALEX FUV; $1.3''$ for SDSS $r$). \\
+\textbf{Global Flux Error (FE)} & Percentage difference between total integrated predicted flux and total observed flux across the whole galaxy cutout. KINETIC achieves $0.392\%$. \\
+\textbf{Half-Light Radius ($R_e$)} & The radius enclosing exactly $50\%$ of a galaxy's total light. Deconvolution shrinks $R_e$ (positive $\Delta R_e$ sharpening) by pulling blurred light back into the core. \\
+\textbf{INT8 Quantization} & Compressing 32-bit floating-point weights to 8-bit integers ($3.27\times$ smaller file: $5.00\text{ MB} \rightarrow 1.53\text{ MB}$) while auditing radiometric drift. \\
+\textbf{Luptitude ($\operatorname{asinh}$)} & Astronomical inverse hyperbolic sine brightness scale: behaves linearly near zero (handling faint outskirts safely) and logarithmically at bright cores. \\
+\textbf{MCP (GALEX)} & Microchannel Plate photon-counting detector: registers discrete integer photons ($0, 1, 2, \dots$), leaving $85\%$--$96\%$ of sky pixels at exact zero in short exposures. \\
+\textbf{Moffat PSF ($\beta=2.5$)} & Bell-shaped blur profile with heavier power-law wings than a Gaussian, matching real telescope scattering and UV halos far better. \\
+\textbf{ONNX Runtime (ORT)} & Open Neural Network Exchange inference engine that runs our trained model in pure C++ on CPUs without PyTorch ($60.99\text{ ms}$, $16.40\text{ FPS}$). \\
+\textbf{Outskirt Annulus} & The radial ring from $4''$ to $16''$ around the galaxy center, isolating faint outer disks and tidal tails from the bright inner core. \\
+\textbf{Physics Unrolling} & Embedding iterative physical solvers (12 exact Richardson--Lucy steps) directly inside a neural network as Stage~1 before learned refinement. \\
+\textbf{PSNR / SSIM} & Peak Signal-to-Noise Ratio (dB, higher is better) and Structural Similarity Index ($0$ to $1$, higher is better) measuring image fidelity. \\
+\textbf{Richardson--Lucy (RL)} & Classical iterative Bayesian deconvolution algorithm designed for Poisson photon counts; conserves flux naturally but amplifies high-frequency noise if over-iterated. \\
+\textbf{SPADE Modulation} & Spatially Adaptive Denormalization: injects SDSS $r$-band edge cues as bounded multiplicative/additive feature gains ($\gamma, \beta$) without copying optical flux directly. \\
+\textbf{TAN WCS} & Gnomonic tangent-plane World Coordinate System: maps curved celestial coordinates (RA, Dec) onto a flat 2D pixel grid. \\
+\textbf{Wald Protocol} & Standard remote-sensing validation test: blur a sharp HR image with the exact coarse PSF to create synthetic LR input with known HR ground truth. \\
+\bottomrule
+\end{longtable}

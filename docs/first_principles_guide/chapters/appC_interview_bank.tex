@@ -1,0 +1,92 @@
+\chapter{Technical Interview Question Bank (GeoAI, EO \& SciML Roles)}
+\label{app:interview}
+
+This appendix compiles $20$ high-signal technical interview questions and crisp, quantitative answers tailored for research and engineering roles at \textbf{TCS Research (TRDDC GeoAI / EDIS)}, \textbf{Pixxel}, \textbf{GalaxEye}, and broader Scientific Machine Learning (SciML) teams.
+
+\section*{Part I: Sensor Physics, Radiometry \& Preprocessing}
+
+\textbf{Q1. Why did filtering out zero-valued border pixels cause a $10\times$--$36\times$ sky-subtraction error on short-exposure GALEX frames, and how does this translate to Earth Observation?}
+\\
+\textbf{A1.} GALEX uses a zero-readout-noise photon-counting Microchannel Plate (MCP) detector where $k \sim \operatorname{Poisson}(\lambda)$. In $90$--$351\text{ s}$ exposures, $\lambda_{\text{sky}} = B T_{\text{exp}} \approx 0.03$--$0.11$, so $85\%$--$96\%$ of empty sky pixels legitimately record $k=0$ photons. Filtering \texttt{border != 0} conditions on $k \ge 1$ (zero-truncated Poisson), collapsing the median to $1\text{ photon}/\text{px}$ and over-subtracting the sky by $1/\lambda \approx 10\times$--$36\times$ (proven on \texttt{gal\_007}, $351\text{ s}$, $89.3\%$ zeros). Switching to the $3\sigma$-clipped mean over all finite border pixels reduced negative-flux frames from outlier failures to $0/193$. In EO, the identical pitfall occurs in dark-current calibration of low-radiance SWIR, night-time VIIRS DNB, or photon-counting LiDAR (ICESat-2 ATLAS).
+
+\textbf{Q2. What is the mathematical difference between preserving surface brightness and conserving integrated flux during WCS reprojection?}
+\\
+\textbf{A2.} Bilinear/bicubic interpolation (\texttt{reproject\_interp}) preserves \emph{intensive} surface brightness ($\text{flux}/\text{arcsec}^2$), which inflates the discrete pixel sum by the pixel-area ratio $(\Delta\theta_{\text{nat}} / \Delta\theta_{\text{tgt}})^2 \approx (1.50/0.396)^2 = 14.35\times$. Extensive integrated flux conservation requires rescaling the reprojected image inside its valid footprint mask (\texttt{footprint > 0.5}) so $\sum_{M_{\text{fp}}} I_{\text{rep}} = F_{\text{nat}}$. In EO, this distinguishes intensive spectral radiance ($\text{W}\,\text{m}^{-2}\,\text{sr}^{-1}\,\mu\text{m}^{-1}$) from extensive pixel power ($\text{W}$).
+
+\textbf{Q3. Why did KINETIC choose a $100\times 100$ ($0.396''/\text{px}$) HR grid paired with a $25\times 25$ ($1.584''/\text{px}$) LR grid instead of native $1.50''/\text{px}$?}
+\\
+\textbf{A3.} First, $100 \times 0.396'' = 39.60''$ fits strictly inside the native $40.4''$ cutouts with $100\%$ valid footprint (zero border padding). Second, $1.584'' = 4 \times 0.396''$ enforces exact integer $s=4$ commensurability on the shared TAN center, so every LR pixel is the exact geometric union of a $4\times 4$ HR block with zero sub-pixel phase shift for $D_4$ sum pooling.
+
+\textbf{Q4. Why is the gnomonic (TAN) projection area distortion negligible for KINETIC, and when would it matter in EO?}
+\\
+\textbf{A4.} The TAN Jacobian determinant is $\det J = \sec^3\theta \approx 1 + \frac{3}{2}\theta^2$. At the cutout corner ($\theta_{\max} = 28'' = 1.36\times 10^{-4}\text{ rad}$), the area distortion is $2.76\times 10^{-8}$. In wide-swath EO (e.g., Sentinel-3 or MODIS $2330\text{ km}$ swath), off-nadir panoramic bow-tie distortion and terrain relief are large, requiring DEM-based UTM/RPC orthorectification before convolutional fusion.
+
+\section*{Part II: PSF Physics, Ill-Posedness \& Classical Deconvolution}
+
+\textbf{Q5. Why model the GALEX PSF with a Moffat ($\beta = 2.5$) kernel instead of a 2D Gaussian of the same $4.2''$ FWHM?}
+\\
+\textbf{A5.} A Gaussian decays super-exponentially ($e^{-r^2/2\sigma^2}$), putting only $8.1\%$ of its energy outside $r = 4''$. A Moffat ($\beta=2.5$) decays algebraically as $r^{-5}$, placing $31.5\%$ of its energy outside $r = 4''$ ($3.9\times$ more wing flux). Using a Gaussian kernel underestimates PSF wing scattering from bright starburst nuclei into the $4''$--$16''$ outer disk.
+
+\textbf{Q6. Quantify why $4.2'' \to 1.3''$ deconvolution is mathematically ill-posed.}
+\\
+\textbf{A6.} Two reasons: (1) At the $1.3''$ target spatial frequency $\rho = 0.385\text{ cycles}/\text{arcsec}$, the Moffat ($\beta=2.5$) MTF $\hat{H}(\rho) = (1 + 2\pi\alpha\rho)e^{-2\pi\alpha\rho} \approx 1.26\times 10^{-3}$, so naive inverse filtering amplifies shot noise by $\sim 800\times$; (2) $D_4: \mathbb{R}^{100\times 100} \to \mathbb{R}^{25\times 25}$ has a $9{,}375$-dimensional nullspace.
+
+\textbf{Q7. What physical invariants does Richardson--Lucy preserve, and why do we stop unrolling at $K=12$ steps instead of running $100$ iterations?}
+\\
+\textbf{A7.} RL monotonically decreases Poisson KL divergence while strictly conserving non-negativity ($x \ge 0$) and total flux ($\sum x^{(k+1)} = \sum y$). However, RL suffers from \emph{semi-convergence}: past $\sim 20$--$30$ iterations, unregularized multiplicative updates amplify high-frequency Poisson sky noise into mottled speckle. Unrolling $K=12$ steps captures $\sim 80\%$ of physical PSF contraction cleanly, handing off denoising and $1.3''$ structural refinement to the SPADE U-Net.
+
+\textbf{Q8. Why does Stage 1 run inside \texttt{torch.no\_grad()} during training, yet still appear in the exported ONNX graph?}
+\\
+\textbf{A8.} Because the $31\times 31$ Moffat PSF kernel $H$ is fixed known physics with zero learnable parameters, backpropagating through $12$ RL steps wastes $12\times$ activation memory without updating any weights. During \texttt{torch.onnx.export}, tracing executes the forward pass in eval mode and unrolls all $12$ deterministic RL steps directly into the static ONNX graph.
+
+\section*{Part III: Neural Architecture \& Composite Physics Loss}
+
+\textbf{Q9. Why transform UV flux into Luptitude space ($u = \operatorname{asinh}(x/b)$) inside \texttt{KineticNet} rather than using linear or $\log$ scaling?}
+\\
+\textbf{A9.} Galaxies span $3$--$5$ orders of magnitude. Linear scaling blinds the U-Net to faint $4''$--$16''$ outskirts; $\log(x+\epsilon)$ blows up near $x=0$ and amplifies sky noise. With $b = 0.05\, s_{\max}$, $\operatorname{asinh}(x/b)$ is linear for faint outskirts ($x \ll b$, bounded derivative $1/b$) and logarithmic for bright cores ($x \gg b$), compressing $[0, s_{\max}]$ cleanly into $[0, 1]$ via $\operatorname{asinh}(20) = 3.6888795$, with an exact analytical inverse $b\sinh(u)$.
+
+\textbf{Q10. How does SPADE modulation prevent bright optical bulges from hallucinating false UV star formation?}
+\\
+\textbf{A10.} Instead of concatenating optical intensity directly into the UV stream, \texttt{OpticalSpatialModulator} applies bounded affine modulation $\tilde{U} = U \odot \gamma + \beta$ with $\gamma \in (0.5, 1.5)$ and $\beta \in (-0.25, 0.25)$. Where UV emission is absent (e.g., quenched galaxies \texttt{gal\_189}, \texttt{gal\_111}), $U \odot \gamma \approx 0$ cannot fabricate signal from optical brightness alone, reinforced by the anti-optical-leakage hinge penalty $\mathcal{L}_{\text{leak}}$.
+
+\textbf{Q11. Derive the backpropagation gradient of Stage 3's differentiable flux-conservation layer $\Pi_{\text{flux}}$.}
+\\
+\textbf{A11.} For $\hat{x} = (F_{\text{target}}/S)\tilde{x}$ where $S = \sum \tilde{x}$, $\frac{\partial \mathcal{L}}{\partial \tilde{x}_{m,n}} = \frac{F_{\text{target}}}{S}(g_{m,n} - \bar{g}_{\tilde{x}})$ where $\bar{g}_{\tilde{x}} = \frac{\sum g_{i,j}\tilde{x}_{i,j}}{S}$. Every gradient step is projected onto the zero-sum tangent space of flux-conserving redistributions: increasing core flux automatically pulls equal flux from PSF wings.
+
+\textbf{Q12. Why did you add directional finite-difference gradient consistency ($\partial_x, \partial_y$) in v5?}
+\\
+\textbf{A12.} Pure pixelwise $L_1 + L_2$ forward loss allows subtle radial phase blurring on the $25\times 25$ LR grid. Adding $0.35\,\mathcal{L}_{\text{struct}}$ penalized directional slope mismatches on $\mathcal{A}(\hat{x})$, driving Real Forward PSNR to $25.65\text{ dB}$ (beating RL's $25.63\text{ dB}$) and halving Wald $R_e$ structural error from $7.91\%$ (v4) to $3.82\%$ (v5).
+
+\textbf{Q13. Why does $\mathcal{L}_{\text{flux}}$ explicitly constrain the $4''$--$16''$ radial annulus with weight $1.5$ in addition to global flux?}
+\\
+\textbf{A13.} Global flux conservation alone permits an unphysical shortcut: eroding diffuse $4''$--$16''$ outer-disk flux and dumping it into the $r < 4''$ core to artificially boost sharpness (as seen in v1). Explicitly conserving the $4''$--$16''$ annular flux (safely inside the $19.8''$ half-FOV) ensures core sharpening comes strictly from deconvolving PSF wings, reducing Outskirt FE to $3.770\%$ (vs.\ $6.332\%$ for RL and $22.879\%$ for Bicubic).
+
+\section*{Part IV: Evaluation, Ablations \& Edge Deployment}
+
+\textbf{Q14. Why does classical Richardson--Lucy slightly edge out KINETIC on synthetic Wald PSNR ($35.56$ vs.\ $35.45\text{ dB}$), and why is KINETIC still superior?}
+\\
+\textbf{A14.} Honest benchmarking matters: Wald synthesis uses the exact noise-free Moffat PSF, which is the idealized regime where unregularized ML-EM (RL) is asymptotically optimal in MSE. However, even on Wald ground truth, KINETIC achieves \textbf{$1.75\times$ lower flux error} ($0.277\%$ vs.\ $0.484\%$) and \textbf{$1.46\times$ lower $R_e$ structural error} ($3.82\%$ vs.\ $5.57\%$). On real noisy GALEX data, KINETIC beats RL in Real Forward PSNR ($25.65$ vs.\ $25.63\text{ dB}$) and cuts Outskirt FE by $1.7\times$ ($3.770\%$ vs.\ $6.332\%$).
+
+\textbf{Q15. How did you prove that the SDSS $r$-band optical guide actually helps rather than just adding parameters?}
+\\
+\textbf{A15.} By running a controlled zero-guide ablation (\texttt{KINETIC No-Guide}) on the identical 24-galaxy test set. Adding $1.3''$ SDSS SPADE guidance improves Global FE ($0.399\% \to 0.392\%$), Outskirt FE ($4.098\% \to 3.770\%$), Real Fwd PSNR ($25.63 \to 25.65\text{ dB}$), and Wald $R_e$ structural error ($4.13\% \to 3.82\%$).
+
+\textbf{Q16. Why use $D_4$ dihedral augmentation instead of arbitrary continuous rotations?}
+\\
+\textbf{A16.} Arbitrary rotations require bilinear/bicubic interpolation, which introduces an extra smoothing kernel that violates the exact $4.2''$ Moffat PSF model and drifts integrated flux. $D_4$ (4 rotations $\times$ 2 flips) is an exact pixel permutation that strictly commutes with the radially symmetric Moffat PSF and $D_4$ sum pooling while conserving flux to machine precision.
+
+\textbf{Q17. How did you prevent data leakage when scaling from $48$ to $193$ galaxies?}
+\\
+\textbf{A17.} We partitioned strictly at the galaxy level---never patch level---stratified uniformly across catalog stellar mass (\texttt{log\_mass}) into $145$ train / $24$ val / $24$ test with $0$ overlap, verified automatically by \texttt{test\_galaxy\_splits\_are\_leak\_free} in \texttt{pytest}.
+
+\textbf{Q18. Why did you replace \texttt{torch.asinh} and \texttt{torch.sinh} with \texttt{log}/\texttt{sqrt}/\texttt{exp} for ONNX export, and is it numerically stable?}
+\\
+\textbf{A18.} Standard ONNX opset-18 and dynamic INT8 quantizers lack universal kernels for hyperbolic ops. Because KINETIC's inputs are strictly non-negative ($z = x_{\text{RL}}/b \ge 0$, $u \in [0, 4.14]$), $\ln(z + \sqrt{z^2+1})$ has zero catastrophic cancellation and $\frac{1}{2}(e^u - e^{-u})$ has zero overflow ($e^{4.14} \approx 62.7$), yielding a max FP32 discrepancy of just $1.16\times 10^{-7}$.
+
+\textbf{Q19. Why is ONNX Runtime INT8 slower ($116.65\text{ ms}$) than ONNX Runtime FP32 ($60.99\text{ ms}$) on CPU despite being $3.27\times$ smaller ($1.53\text{ MB}$)?}
+\\
+\textbf{A19.} On non-VNNI x86 CPUs lacking hardware \texttt{VPDPBUSD} instructions, dynamic INT8 must quantize activations to \texttt{UINT8} and dequantize back to \texttt{FP32} at every convolutional layer, exceeding AVX2 FP32 FMA cost for a compact $32$-channel network. Thus we recommend ORT FP32 ($16.40\text{ FPS}$, $0.0000\%$ drift) for standard CPUs and ORT INT8 ($1.53\text{ MB}$, $0.0002\%$ drift) for flash-limited VNNI/ARM-SDOT edge payloads.
+
+\textbf{Q20. What are the three most impactful next scientific upgrades to KINETIC?}
+\\
+\textbf{A20.} (1) Replacing the $L_1+L_2$ forward term with an exact Poisson negative-log-likelihood loss using per-pixel exposure maps $T_{\text{exp}}$ to further tighten outskirt FE on shallow $90$--$214\text{ s}$ frames; (2) Conditioning on spatially varying detector-position PSFs rather than a field-averaged $4.2''$ Moffat kernel; and (3) Jointly fusing the already-staged $193$ GALEX NUV ($5.3''$) + FUV ($4.2''$) bands with SDSS $r$-band to produce resolved $\text{FUV} - \text{NUV}$ UV-slope (dust attenuation) maps---directly analogous to multi-band thermal/hyperspectral sharpening in EO.

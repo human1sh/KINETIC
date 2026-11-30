@@ -1,0 +1,131 @@
+\chapter{Sky Coordinates, TAN WCS \& Flux-Conserving Reprojection}
+
+\section{The Story: You Cannot Compare Two Telescopes Until Their Pixels Agree}
+
+Once we have clean, sky-subtracted GALEX FUV and SDSS $r$-band cutouts, we face our next physical hurdle: \textbf{the two telescopes do not share the same pixel grid!}
+\begin{itemize}[leftmargin=1.5em]
+  \item The GALEX FUV cutout might be rotated slightly relative to North, centered at a slightly shifted sub-pixel coordinate, and sampled at $1.5''/\text{px}$ ($\sim 27\times 27$ pixels).
+  \item The SDSS $r$-band cutout has its own rotation, its own center, and is sampled at $0.396''/\text{px}$ ($\sim 102\times 102$ pixels).
+\end{itemize}
+
+If you feed misaligned images into a cross-sensor super-resolution network, the network sees the optical galaxy core shifted $2$ pixels to the left of the UV core. Trying to sharpen a UV galaxy using a shifted optical map is like trying to trace a pencil sketch when the tracing paper slid half an inch sideways---you smear out the real galaxy and hallucinate double cores!
+
+\section{RA, Dec, and the Tangent-Plane (\texttt{TAN}) WCS}
+
+Because the night sky is a giant hollow sphere surrounding Earth, astronomers specify every galaxy's position with two spherical angles:
+\begin{itemize}[leftmargin=1.5em]
+  \item \textbf{Right Ascension (RA, $\alpha$):} Celestial longitude ($0^\circ$ to $360^\circ$).
+  \item \textbf{Declination (Dec, $\delta$):} Celestial latitude ($-90^\circ$ to $+90^\circ$).
+\end{itemize}
+
+A digital image, however, is a flat 2D rectangle of $(x, y)$ pixels. How do you map a tiny curved patch of sky onto a flat rectangle? You press a flat sheet of glass tangent to the celestial sphere right at the galaxy's center $(\alpha_0, \delta_0)$ and project rays outward from the center of the sphere onto that glass. In astronomy, this exact projection is called the \textbf{Gnomonic Tangent-Plane Projection}---written in FITS headers as \texttt{RA---TAN} and \texttt{DEC--TAN}, or simply \textbf{TAN WCS} (World Coordinate System).
+
+\begin{figure}[H]
+\centering
+\begin{tikzpicture}[scale=0.95]
+  % Curved sky arc
+  \draw[PrimaryNavy,ultra thick] (-3.2,-0.6) arc[start angle=125,end angle=55,radius=5.6cm];
+  \node[PrimaryNavy,font=\small\bfseries] at (-2.4,-0.9) {Celestial Sphere (RA, Dec)};
+
+  % Tangent plane
+  \draw[AccentTeal,ultra thick] (-3.4,0.4) -- (3.4,0.4);
+  \node[AccentTeal,font=\small\bfseries,above] at (0,0.5) {Common TAN Tangent Plane ($39.60'' \times 39.60''$)};
+
+  % Tangent point
+  \fill[WarnAmber] (0,0.4) circle (2.8pt) node[below=4pt,font=\scriptsize\bfseries,WarnAmber]{$(\alpha_0, \delta_0)$ Galaxy Center};
+
+  % Projection rays
+  \draw[Gray,dashed] (0,-2.6) -- (-2.2,0.4);
+  \draw[Gray,dashed] (0,-2.6) -- (0,0.4);
+  \draw[Gray,dashed] (0,-2.6) -- (2.2,0.4);
+  \node[Gray,font=\scriptsize] at (0,-2.85) {Sphere Center};
+
+  % Grid comparison underneath
+  \begin{scope}[yshift=-5.1cm,xshift=-4.3cm]
+    \draw[fill=SoftBg,draw=PrimaryNavy,thick] (0,0) rectangle (3.2,1.6);
+    \foreach \x in {0.4,0.8,...,2.8} \draw[PrimaryNavy!25] (\x,0) -- (\x,1.6);
+    \foreach \y in {0.4,0.8,1.2} \draw[PrimaryNavy!25] (0,\y) -- (3.2,\y);
+    \node[align=center,font=\scriptsize\bfseries,PrimaryNavy] at (1.6,-0.45) {HR Grid: $100\times 100$ px\\$0.396''/\text{px}$ (SDSS native)};
+  \end{scope}
+
+  \draw[-{Stealth[length=2.5mm]},thick,ToyGreen] (-0.8,-4.3) -- (0.8,-4.3) node[midway,above,font=\scriptsize\bfseries,ToyGreen]{exact $4\times$ ratio};
+
+  \begin{scope}[yshift=-5.1cm,xshift=1.1cm]
+    \draw[fill=AstroBg,draw=AstroPurple,thick] (0,0) rectangle (3.2,1.6);
+    \draw[AstroPurple!45,thick] (1.6,0) -- (1.6,1.6);
+    \draw[AstroPurple!45,thick] (0,0.8) -- (3.2,0.8);
+    \node[align=center,font=\scriptsize\bfseries,AstroPurple] at (1.6,-0.45) {LR Grid: $25\times 25$ px\\$1.584''/\text{px}$ ($4 \times 0.396''$)};
+  \end{scope}
+\end{tikzpicture}
+\caption{KINETIC reprojects both GALEX FUV and SDSS $r$-band onto a single shared North-up, East-left TAN WCS covering $39.60'' \times 39.60''$. Choosing $100\times 100$ HR pixels ($0.396''/\text{px}$) and $25\times 25$ LR pixels ($1.584''/\text{px}$) guarantees an exact integer $4\times$ downsampling factor with zero border padding.}
+\label{fig:ch02_tan_wcs}
+\end{figure}
+
+\section{Why $100\times 100$ and $25\times 25$? The Geometry of Exactness}
+
+Look closely at the numbers in \texttt{configs/default.yaml}:
+\begin{itemize}[leftmargin=1.5em]
+  \item \textbf{HR target grid:} $100 \times 100$ pixels at $0.396''/\text{px}$ (native SDSS pixel scale) $\Rightarrow$ Field of View $= 100 \times 0.396'' = \mathbf{39.60''}$. Because the raw cutouts are $\sim 40.4''$ wide, $39.60''$ fits cleanly \emph{inside} every raw cutout with zero artificial black borders!
+  \item \textbf{LR target grid:} $25 \times 25$ pixels at $4 \times 0.396'' = \mathbf{1.584''/\text{px}}$ $\Rightarrow$ Field of View $= 25 \times 1.584'' = \mathbf{39.60''}$.
+\end{itemize}
+
+Why $1.584''/\text{px}$ instead of native $1.500''/\text{px}$? Because $1.584 / 0.396 = \mathbf{4.0000}$ (an exact integer!), whereas $1.500 / 0.396 = 3.7878\dots$! Having an exact $4\times$ ratio means every $1$ LR pixel corresponds to an exact $4 \times 4$ block of $16$ HR pixels. Our differentiable forward operator can downsample from $100\times 100$ to $25\times 25$ using a clean, exact $4\times 4$ sum-pool with zero fractional-pixel interpolation errors!
+
+\section{Surface Brightness vs.\ Total Flux: The Reprojection Trap}
+
+Now comes the single most important conservation law in astronomical image processing. Suppose a galaxy emits $F_{\text{total}} = 100\text{ cps}$ inside a $4\times 4$ block of fine pixels. When you reproject an image from a coarse pixel size $\Delta\theta_{\text{in}}$ to a finer pixel size $\Delta\theta_{\text{out}}$ using bilinear or bicubic interpolation (\texttt{reproject\_interp}), the interpolator preserves \textbf{pixel value (surface brightness per pixel)}---NOT total integrated flux!
+
+\begin{plainbox}[In Plain English: Cutting a Pizza Into 16 Smaller Slices]
+Imagine a giant square pizza tile ($1.584'' \times 1.584''$) that holds \textbf{160 calories} of light. Now you slice that single tile into a $4\times 4$ grid of $16$ tiny tiles ($0.396'' \times 0.396''$ each).
+\begin{itemize}[leftmargin=1.5em]
+  \item If a naive interpolation copies the number ``160'' into every one of the 16 small tiles, your pizza suddenly has $16 \times 160 = \mathbf{2{,}560\text{ calories}}$! You just invented $16\times$ more energy out of thin air!
+  \item To conserve energy, each tiny tile must receive $160 / 16 = \mathbf{10\text{ calories}}$, scaled by the exact pixel area ratio $(\Delta\theta_{\text{out}} / \Delta\theta_{\text{in}})^2 = (1/4)^2 = 1/16$.
+\end{itemize}
+\end{plainbox}
+
+In \texttt{src/wcs\_aligner.py}, KINETIC goes one step further than just multiplying by the nominal pixel area ratio. Because reprojection involves small sub-pixel rotations and boundary overlaps, we explicitly compute the **valid-footprint flux-conserving rescale**:
+\[
+  I_{\text{out}} \;\longleftarrow\; I_{\text{out}} \times \frac{\sum_{(i,j)\in\Omega_{\text{in}}} I_{\text{in}}(i,j)}{\sum_{(u,v)\in\Omega_{\text{out}}} I_{\text{out}}(u,v)},
+\]
+where $\Omega_{\text{in}}$ and $\Omega_{\text{out}}$ are the exact overlapping valid sky footprints (ignoring any NaN pixels outside the input frame). This guarantees that the total integrated counts-per-second in the $100\times 100$ HR initialization (\texttt{fuv\_hr\_init}) and the $25\times 25$ LR target (\texttt{fuv\_lr\_obs}) match the native GALEX FITS measurement to machine precision.
+
+\begin{toybox}[Work It Out By Hand: Flux Conservation Across a $2\times$ Grid Rescale]
+Suppose a $2\times 2$ coarse GALEX patch (pixel scale $2.0''/\text{px}$) has the following flux values (in cps):
+\[
+  I_{\text{LR}} = \begin{pmatrix} 4 & 8 \\ 0 & 4 \end{pmatrix}, \qquad F_{\text{total}} = 4 + 8 + 0 + 4 = \mathbf{16\text{ cps}}.
+\]
+We reproject it onto a $4\times 4$ fine grid (pixel scale $1.0''/\text{px}$, so $2\times$ finer in each direction, area ratio $= (1/2)^2 = 1/4$).
+\begin{enumerate}[leftmargin=1.5em]
+  \item \textbf{Naive nearest-neighbor interpolation (no area scaling):} Each coarse pixel is duplicated into a $2\times 2$ block:
+  \[
+    I_{\text{raw}} = \begin{pmatrix} 4 & 4 & 8 & 8 \\ 4 & 4 & 8 & 8 \\ 0 & 0 & 4 & 4 \\ 0 & 0 & 4 & 4 \end{pmatrix} \quad\Longrightarrow\quad \sum I_{\text{raw}} = \mathbf{64\text{ cps}} \quad (4\times\text{ wrong!}).
+  \]
+  \item \textbf{Flux-conserving rescale ($\times 16/64 = \times 1/4$):}
+  \[
+    I_{\text{HR}} = \begin{pmatrix} 1 & 1 & 2 & 2 \\ 1 & 1 & 2 & 2 \\ 0 & 0 & 1 & 1 \\ 0 & 0 & 1 & 1 \end{pmatrix} \quad\Longrightarrow\quad \sum I_{\text{HR}} = \mathbf{16\text{ cps}} \quad (\text{exact conservation!}).
+  \]
+\end{enumerate}
+\end{toybox}
+
+\begin{pitfallbox}[Watch Out! Real Mistake We Caught: Why \texttt{cutout\_size\_px = 100} Matters]
+If we had chosen $128\times 128$ pixels at $0.396''/\text{px}$, the field of view would be $128 \times 0.396'' = 50.69''$---wider than our $40.4''$ archival cutouts! That would wrap every galaxy in a $5''$ picture frame of \texttt{NaN} or zero padding. When a $31\times 31$ PSF kernel slides near that artificial zero cliff, it creates fake edge rings and breaks global flux conservation. Choosing \textbf{$100 \times 100$ ($39.60''$)} kept every single pixel inside the real archival footprint, with zero artificial border cliffs!
+\end{pitfallbox}
+
+\begin{eobox}[Earth Observation Twin: Orthorectification, UTM Reprojection \& GSD Alignment]
+In Earth Observation (such as our \texttt{VISTAR} project), aligning a $10\text{ m}$ Sentinel-2 band with a $30\text{ m}$ Landsat or $500\text{ m}$ MODIS band uses the exact same math:
+\begin{itemize}[leftmargin=1.5em]
+  \item \textbf{RA/Dec} on the celestial sphere $\longleftrightarrow$ \textbf{Latitude/Longitude (WGS84)} on Earth's ellipsoid.
+  \item \textbf{TAN WCS} tangent plane $\longleftrightarrow$ \textbf{UTM} (Universal Transverse Mercator) flat map projection.
+  \item \textbf{Pixel scale ($0.396''/\text{px}$)} $\longleftrightarrow$ \textbf{Ground Sample Distance (GSD, e.g.\ $10\text{ m/px}$)}.
+  \item \textbf{Flux-conserving reprojection} $\longleftrightarrow$ \textbf{Area-weighted (\texttt{average}/\texttt{sum}) resampling} in \texttt{rasterio}/\texttt{GDAL} so total radiant power over a watershed or agricultural parcel is preserved!
+\end{itemize}
+\end{eobox}
+
+\begin{checkbox}[Test Yourself in 60 Seconds]
+\begin{enumerate}[leftmargin=1.5em]
+  \item Why did KINETIC set the coarse LR grid pixel scale to $1.584''/\text{px}$ instead of GALEX's native $1.500''/\text{px}$?
+  \item If a $25\times 25$ LR image has total flux $F = 0.80\text{ cps}$ and you upsample it to $100\times 100$ without area scaling, roughly what will the sum of the $100\times 100$ pixels be?
+  \item What physical quantity is preserved by raw bilinear interpolation: \emph{flux per pixel} or \emph{surface brightness per square arcsecond}?
+\end{enumerate}
+\emph{(Check your answers in Appendix~B!)}
+\end{checkbox}

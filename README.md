@@ -26,6 +26,9 @@ During my DST-SERB research on GALEX UV + SDSS optical merger galaxies at IIA Be
   - **ORT FP32 (`5.00 MB`):** **`60.99 ms` (`16.4 FPS`)**, `0.0000%` flux drift, `1.16e-07` max abs diff vs. PyTorch (**ACCEPTED**).
   - **ORT INT8 (`1.53 MB`, `3.27×` smaller):** `116.65 ms` (`8.6 FPS`), `0.0002%` flux drift, `+0.01 dB` PSNR drift (**ACCEPTED**).
 - **Reports:** Read the plain-language summary in [REPORT_SIMPLE.md](outputs/reports/REPORT_SIMPLE.md) and the full methodological ablation & failure-mode audit in [REPORT_TECHNICAL.md](outputs/reports/REPORT_TECHNICAL.md).
+- **Learning Guides (`120` pages total, LaTeX + compiled PDFs):**
+  - [KINETIC Feynman-Style Guide (64 pages, PDF)](docs/feynman_guide/KINETIC_Feynman_Guide.pdf) — Zero-jargon intuitive guide from photons to ONNX edge deployment, with hand-worked toy examples, EO twins, and `30` worked exercises.
+  - [KINETIC First-Principles Guide (56 pages, PDF)](docs/first_principles_guide/KINETIC_First_Principles_Guide.pdf) — Graduate-level derivations, formal proofs, full code walkthrough, and a `20`-question TRDDC/Pixxel/GalaxEye interview bank.
 
 ![KINETIC 4-Panel Restoration](outputs/figures/test_galaxies_restoration_panel.png)
 
@@ -83,8 +86,12 @@ pytest -v
 
 ```
 6_KINETIC/
+├── .github/workflows/ci.yml          # GitHub Actions CI (pytest on Python 3.11)
 ├── configs/default.yaml              # Physics, model, and training configuration
 ├── data/                             # 193 paired GALEX FUV / NUV + SDSS r-band FITS & NPZ tensors
+├── docs/
+│   ├── feynman_guide/                # 64-page Feynman-Style Guide (.tex + compiled .pdf)
+│   └── first_principles_guide/       # 56-page First-Principles Mathematical Guide (.tex + compiled .pdf)
 ├── src/
 │   ├── fits_inspector.py             # FITS pairing & header audit
 │   ├── wcs_aligner.py                # Poisson-safe sky subtraction, TAN WCS alignment, flux rescaling

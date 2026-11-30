@@ -1,0 +1,115 @@
+\chapter{Photons, Detectors \& The Short-Exposure Poisson Trap}
+
+\section{The Story: How One Galaxy Blew Up Our Entire Metric Table}
+
+Early in KINETIC's development, our pipeline looked almost ready to celebrate. On bright, deeply exposed galaxies, our flux conservation error hovered comfortably under $1\%$. Then we ran the full audit and stared in disbelief at \texttt{gal\_007} (originally Galaxy~\#2 in our prototype test split):
+\begin{itemize}[leftmargin=1.5em]
+  \item Global flux error: \textbf{50.5\%} (twenty-five times worse than our $2\%$ scientific ceiling!).
+  \item Forward-model PSNR: \textbf{8.39 dB} (worse than static snow!).
+  \item Integrated sky-subtracted flux: \textbf{deeply negative!}
+\end{itemize}
+
+How on earth can a real galaxy made of billions of blazing hot stars have \emph{negative} ultraviolet light? Did the neural network hallucinate? Was the FITS file corrupted?
+
+No. The neural network was completely innocent. The culprit was a single, innocent-looking line of classical astronomy preprocessing code written for optical CCDs---and run blindly on a space-based ultraviolet \textbf{photon-counting detector}.
+
+\section{Two Completely Different Ways to Catch Light: CCD vs.\ MCP}
+
+Before touching a single line of AI, a physicist must ask: \emph{How did the numbers inside this FITS file actually get created by the hardware?}
+
+KINETIC pairs two sensors that operate on completely different physical principles:
+
+\begin{enumerate}[leftmargin=1.5em]
+  \item \textbf{SDSS $r$-band uses a CCD (Charge-Coupled Device).} Think of a CCD pixel like a rain bucket sitting outside during a steady drizzle, plus a small electronic hum (readout noise) when you weigh the bucket. Even in ``empty'' night sky, atmospheric airglow and readout electronics give every pixel a continuous, smoothly varying floating-point value around a non-zero background. Almost \emph{zero} pixels equal exact \texttt{0.0}.
+  \item \textbf{GALEX FUV uses an MCP (Microchannel Plate) photon-counting detector.} In space, above Earth's glowing atmosphere, the far-ultraviolet sky is astonishingly dark! An MCP has virtually \emph{zero} readout noise. Instead, it waits in total silence until a single ultraviolet photon hits the photocathode, triggers an electron avalanche, and ticks a digital counter: $0 \rightarrow 1 \rightarrow 2$.
+\end{enumerate}
+
+\begin{plainbox}[In Plain English: Drizzle vs.\ Sparse Hailstones]
+Imagine laying a $10 \times 10$ grid of empty cups on your roof for 5 minutes.
+\begin{itemize}[leftmargin=1.5em]
+  \item \textbf{SDSS (CCD):} A fine mist falls everywhere. Every single cup gets slightly wet, with small random ripples. If you want to know the average mist level, taking the \textbf{median} of all cups works great.
+  \item \textbf{GALEX (MCP):} It is a dry night, and only 10 tiny hailstones fall across the entire 100 cups! \textbf{90 cups contain exact 0 hailstones}, 9 cups contain 1 hailstone, and 1 cup contains 2 hailstones. The true background rate is $11 / 100 = 0.11$ hailstones per cup.
+\end{itemize}
+Now ask yourself: \emph{What happens if a well-meaning programmer writes \texttt{valid = cups[cups != 0]} to ``ignore empty border pixels'' before computing the sky median?} You just threw away the 90 empty cups! Every remaining cup has $\ge 1$ hailstone, so your ``sky estimate'' jumps from $0.11$ to \textbf{$1.00$ hailstone per cup}---nearly \textbf{10$\times$ too high}!
+\end{plainbox}
+
+\section{Poisson Statistics and the \texttt{gal\_007} Catastrophe}
+
+When rare, independent photons arrive at a low average rate $\mu$ photons per pixel during an exposure time $T_{\text{exp}}$, the number of counts $k \in \{0, 1, 2, \dots\}$ in any sky pixel follows the \textbf{Poisson distribution}:
+\[
+  P(K = k) = \frac{\mu^k \, e^{-\mu}}{k!}.
+\]
+Look at the probability of seeing \textbf{exact zero photons} ($k = 0$):
+\[
+  P(K = 0) = e^{-\mu}.
+\]
+In our 193-galaxy GALEX FUV catalog, exposure times span \texttt{EXPTIME} $= 90.0\text{ s}$ to $30{,}867.3\text{ s}$ (median $214.1\text{ s}$). For \texttt{gal\_007}, the exposure time was $T_{\text{exp}} = 351\text{ s}$. At the dark FUV sky rate, $\mu \approx 0.113$ photons per pixel, which means:
+\[
+  P(K = 0) = e^{-0.113} \approx 0.893 \quad (\mathbf{89.3\%}\text{ of all sky pixels are exact } 0.0!).
+\]
+GALEX intensity maps store counts-per-second (CPS), meaning every 1-photon pixel has value $1 / T_{\text{exp}} = 1 / 351 \approx 0.00285\text{ cps}$, while every 0-photon pixel has value exact $0.0\text{ cps}$.
+
+\begin{pitfallbox}[Watch Out! Real Mistake We Caught: The \texttt{border != 0.0} Sky Bug]
+In our first version of \texttt{src/wcs\_aligner.py}, we used a classic CCD shortcut to ignore blank FITS padding around the edges:
+\begin{lstlisting}[language=Python]
+# BUGGY CCD-STYLE SKY ESTIMATION (NEVER DO THIS ON PHOTON-COUNTING DATA!)
+valid = border_pixels[np.isfinite(border_pixels) & (border_pixels != 0.0)]
+sky = np.median(valid)
+\end{lstlisting}
+On \texttt{gal\_007} ($351\text{ s}$, $89.3\%$ zero-photon sky), filtering out \texttt{border\_pixels != 0.0} threw away nearly 9 out of every 10 real sky pixels! The remaining non-zero sky pixels all had $\ge 1$ photon ($0.00285\text{ cps}$), biasing the sky estimate \textbf{$10\times$--$36\times$ too high} across short $90$--$351\text{ s}$ exposures.
+
+Subtracting $1$ full photon/pixel from a frame where $89.3\%$ of pixels were $0$ drove the entire outer disk deeply negative, producing \textbf{50.5\% flux error} and \textbf{8.39 dB PSNR} on \texttt{gal\_007}!
+
+\textbf{The Exact Physics Fix (\texttt{photon\_counting=True}):}
+Never discard exact zeros on a photon-counting detector! Instead, keep \emph{all} finite border pixels (including zeros) and compute the \textbf{3-$\sigma$ sigma-clipped mean}:
+\begin{lstlisting}[language=Python]
+# POISSON-SAFE SKY ESTIMATION (src/wcs_aligner.py)
+# Keep all finite border pixels (including 0-photon sky!) and take sigma-clipped mean
+valid = border_pixels[np.isfinite(border_pixels)]
+# Iteratively clip > 3-sigma outlier stars/companions, then take np.mean(valid)
+\end{lstlisting}
+Why \textbf{mean} instead of \textbf{median}? Because when $89.3\%$ of pixels are $0$, the median of all pixels is exact $0.0$ (under-subtracting the real background!), whereas the Poisson sample mean $\bar{k} = \frac{1}{N}\sum_{i=1}^N k_i$ is the \textbf{exact unbiased maximum-likelihood estimator} of the true rate $\mu$!
+
+After switching to the sigma-clipped mean across all finite border pixels, negative-flux frames across the entire 193-galaxy catalog dropped to \textbf{0 / 193}.
+\end{pitfallbox}
+
+\begin{toybox}[Work It Out By Hand: 10 Sky Pixels in a 300-Second GALEX Exposure]
+Suppose a border strip of 10 GALEX FUV pixels ($T_{\text{exp}} = 300\text{ s}$, so 1 photon $= 1/300 = 0.00333\text{ cps}$) records the following photon counts:
+\[
+  [0,\ 0,\ 0,\ 1,\ 0,\ 0,\ 0,\ 0,\ 0,\ 0] \quad\Longrightarrow\quad \text{CPS: } [0, 0, 0, 0.00333, 0, 0, 0, 0, 0, 0].
+\]
+Let us test three sky estimators by hand:
+\begin{enumerate}[leftmargin=1.5em]
+  \item \textbf{Buggy non-zero median (\texttt{border != 0}):} Only one pixel survives ($0.00333$). Sky estimate $= \mathbf{0.00333\text{ cps}}$ ($10\times$ too high!). Subtracting this makes 9 out of 10 sky pixels equal $-0.00333\text{ cps}$.
+  \item \textbf{All-pixel median:} Nine zeros and one non-zero value. Median $= \mathbf{0.00000\text{ cps}}$ (ignores the real diffuse UV background completely!).
+  \item \textbf{Sigma-clipped mean (KINETIC fix):} Sum $= 0.00333$, divided by $10$ pixels $= \mathbf{0.000333\text{ cps}}$. Notice how the sum of the sky-subtracted border is now \emph{exact zero}:
+  \[
+    9 \times (-0.000333) + 1 \times (+0.003000) = 0.000000\text{ cps!}
+  \]
+\end{enumerate}
+This exact synthetic test is permanently locked into \texttt{tests/test\_psf\_physics.py} as \texttt{test\_poisson\_sky\_subtraction\_preserves\_zero\_photon\_pixels}!
+\end{toybox}
+
+\begin{figure}[H]
+  \centering
+  \includegraphics[width=0.98\textwidth]{../../outputs/figures/galaxy2_poisson_failure_audit.png}
+  \caption{Real KINETIC diagnostic audit of the short-exposure Poisson sky-subtraction bug on \texttt{gal\_007} ($T_{\text{exp}} = 351\text{ s}$, $89.3\%$ zero-photon sky pixels). Removing the CCD-style \texttt{border != 0.0} filter and switching to the sigma-clipped mean eliminated the $10\times$--$36\times$ sky over-subtraction and reduced negative-flux frames to $0/193$ across the entire catalog.}
+  \label{fig:ch01_poisson_audit}
+\end{figure}
+
+\begin{astrobox}[Astrophysics Link: UVIT, Chandra X-ray, and Deep GALEX Surveys]
+This exact Poisson-zero regime appears everywhere in high-energy and ultraviolet space astronomy---from AstroSat's \textbf{UVIT} (photon-counting CMOS/intensifier frames) to \textbf{Chandra} and \textbf{XMM-Newton} X-ray imaging. Whenever $\mu < 1$ photon/pixel, the median collapses to zero while the non-zero median blows up to $1/T_{\text{exp}}$. Always check the detector physics before calling a generic background estimator!
+\end{astrobox}
+
+\begin{eobox}[Earth Observation Twin: Dark-Current Calibration \& Low-Radiance SWIR/Thermal Bands]
+In Earth Observation, the exact mirror problem occurs in \textbf{low-radiance Short-Wave Infrared (SWIR)}, \textbf{nighttime VIIRS thermal/light bands}, and \textbf{ocean-color radiometry} over deep open water. Over dark water, most SWIR pixels sit near the sensor's quantization floor or zero dark-current level. If a cloud-masking or atmospheric-correction script strips out \texttt{DN == 0} pixels before estimating dark-object path radiance (DOS), it severely over-subtracts the atmospheric haze and drives water-leaving reflectance negative---breaking chlorophyll and turbidity retrievals!
+\end{eobox}
+
+\begin{checkbox}[Test Yourself in 60 Seconds]
+\begin{enumerate}[leftmargin=1.5em]
+  \item A GALEX FUV frame has an average sky background of $\mu = 0.05$ photons/pixel. Roughly what fraction of sky pixels will record \textbf{exact zero} photons?
+  \item Why did KINETIC use the \textbf{sigma-clipped mean} instead of the plain unclipped mean on the border pixels of GALEX cutouts? (Hint: What might be sitting near the edge of a $40''$ galaxy cutout?)
+  \item For SDSS $r$-band (a ground-based CCD), why is sigma-clipped median still perfectly safe?
+\end{enumerate}
+\emph{(Check your answers in Appendix~B!)}
+\end{checkbox}

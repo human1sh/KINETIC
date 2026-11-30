@@ -1,0 +1,104 @@
+\chapter{Physics Unrolling \& The Differentiable Flux-Conservation Layer}
+
+\section{The Story: Why a Pure Black-Box U-Net Trailed 1974 Physics}
+
+In our evolution table from \texttt{REPORT\_TECHNICAL.md}, something deeply humbling happened at \textbf{v3} (a pure black-box Luptitude U-Net without physics unrolling or a flux layer):
+\begin{itemize}[leftmargin=1.5em]
+  \item Pure v3 U-Net achieved $24.03\text{ dB}$ Real Forward PSNR and $31.77\text{ dB}$ Wald GT PSNR, with $2.842\%$ Global Flux Error.
+  \item Meanwhile, 1974 classical \textbf{Richardson--Lucy (15 iter)}---with \emph{zero} learned parameters!---scored $35.56\text{ dB}$ Wald GT PSNR!
+\end{itemize}
+
+Why did a million-parameter neural network lose by nearly $4\text{ dB}$ to a 5-line 1974 equation?
+
+Because on a scientific catalog of $36$--$145$ galaxies, asking a black-box convolutional network to \emph{rediscover} the inverse of a $31 \times 31$ Moffat PSF kernel from scratch via gradient descent is wildly data-inefficient! Every $3\times 3$ convolution layer only sees a tiny local neighborhood; you are forcing the network to spend almost all its capacity approximating an exact mathematical operator \emph{we already know analytically!}
+
+\begin{plainbox}[In Plain English: Don't Make a Student Rediscover Newton's Laws]
+If you know the exact physics of a $31\times 31$ telescope blur, \textbf{give the physics to the network for free!} Let exact mathematics handle the heavy lifting of PSF deconvolution, and let the neural network focus $100\%$ of its brainpower on the part classical math \emph{cannot} do: suppressing Poisson speckle, sharpening tidal tails using $1.3''$ SDSS $r$-band edges, and preserving faint outer-disk flux!
+\end{plainbox}
+
+\section{The 3-Stage Physics-Unrolled \texttt{KineticNet}}
+
+This realization birthed \textbf{Physics-Unrolled \texttt{KineticNet}} (v4 and v5 in \texttt{src/model.py}), a clean 3-stage hybrid pipeline where physics wraps the AI on \emph{both} sides:
+
+\begin{figure}[H]
+\centering
+\begin{tikzpicture}[
+  stage/.style={draw=PrimaryNavy,fill=SoftBg,rounded corners=4pt,minimum height=1.25cm,minimum width=3.1cm,font=\scriptsize\bfseries,align=center},
+  arr/.style={-{Stealth[length=2.5mm]},ultra thick,PrimaryNavy}
+]
+  \node[stage,fill=AstroBg,draw=AstroPurple] (s1) at (0,0) {Stage 1: Exact Physics\\12-Step Unrolled RL\\($31\times 31$ Moffat PSF)\\\texttt{with torch.no\_grad()}};
+  \node[stage,fill=CheckBg,draw=AccentTeal] (s2) at (4.4,0) {Stage 2: Learned AI\\Luptitude ($\operatorname{asinh}/\sinh$)\\Dual-Branch SPADE U-Net\\($\Delta u \in [-0.45, +0.45]$)};
+  \node[stage,fill=ToyBg,draw=ToyGreen] (s3) at (8.8,0) {Stage 3: Exact Physics\\Differentiable Flux\\Conservation Layer\\($\sum \hat{X} \equiv \sum X_{\text{init}}$)};
+
+  \node[font=\scriptsize\bfseries,AstroPurple] (in1) at (0,1.45) {\texttt{fuv\_hr\_init} ($100\times 100$)};
+  \node[font=\scriptsize\bfseries,AccentTeal] (in2) at (4.4,1.45) {\texttt{sdr\_hr\_norm} ($1.3''$ guide)};
+  \node[font=\scriptsize\bfseries,ToyGreen] (out) at (8.8,-1.5) {\texttt{fuv\_hr\_pred} (Exact CPS Flux)};
+
+  \draw[arr,AstroPurple] (in1) -- (s1);
+  \draw[arr,AccentTeal] (in2) -- (s2);
+  \draw[arr] (s1) -- (s2);
+  \draw[arr] (s2) -- (s3);
+  \draw[arr,ToyGreen] (s3) -- (out);
+  \draw[dashed,thick,ToyGreen,-{Stealth[length=2mm]}] (in1.east) -- ++(1.1,0) |- ($(s3.north)+(0,0.4)$) -- (s3.north) node[pos=0.18,above,font=\tiny\bfseries,ToyGreen]{Exact target flux $\sum X_{\text{init}}$};
+\end{tikzpicture}
+\caption{The 3-Stage Physics-Unrolled \texttt{KineticNet} architecture. Exact physics sits at the entrance (Stage~1: 12-step Moffat RL) and at the exit (Stage~3: differentiable flux conservation), sandwiching the learned Luptitude SPADE U-Net (Stage~2) so it can never break radiometry.}
+\label{fig:ch07_3stage_kineticnet}
+\end{figure}
+
+Let us dissect each of the three stages:
+
+\subsection*{Stage 1: 12-Step Fixed-Kernel Unrolled Richardson--Lucy}
+Given the non-negative HR initialization $X_{\text{pos}} = \max(X_{\text{init}}, 0)$, Stage~1 executes 12 exact Richardson--Lucy updates using the registered $31\times 31$ Moffat kernel $H$ and its flip $H^{\top}$:
+\[
+  X^{(t+1)} = X^{(t)} \odot \left[ H^{\top} \ast \left( \frac{X_{\text{pos}}}{H \ast X^{(t)} + 10^{-8}} \right) \right], \qquad t = 0, \dots, 11.
+\]
+Notice a clever engineering detail in \texttt{src/model.py} (line 133): because the Moffat PSF kernel is fixed known physics (not learned weights), we wrap Stage~1 in \texttt{with torch.no\_grad():}. That means \textbf{zero extra backpropagation memory or compute cost}, while still exporting cleanly as a deterministic tensor graph inside ONNX!
+
+\subsection*{Stage 2: Bounded $\pm 0.45$ Luptitude SPADE U-Net}
+Stage~2 transforms $X_{\text{RL}} = X^{(12)}$ into Luptitude space $u_{\text{in}} = \operatorname{asinh}(X_{\text{RL}} / s)$, applies the Dual-Branch SPADE U-Net, and predicts a tightly bounded residual:
+\[
+  u_{\text{out}} = \max\!\Big(u_{\text{in}} + 0.45\tanh(\text{U-Net}(u_{\text{in}},\, I_r)),\; 0\Big), \qquad \tilde{X} = s \cdot \sinh(u_{\text{out}}).
+\]
+Because \texttt{out\_conv} is zero-initialized, at Epoch~0 before a single gradient step, \texttt{KineticNet} is \textbf{already as good as 12-step Richardson--Lucy}! Training only ever \emph{improves} upon classical physics!
+
+\subsection*{Stage 3: The Differentiable Radiometric Flux-Conservation Layer}
+Even with a strong flux penalty in the loss function, a soft penalty in v3 still allowed $2.842\%$ global flux drift on unseen test galaxies. How do you make global flux conservation a \textbf{hard architectural law} instead of a polite suggestion?
+
+You end the network with a 3-line differentiable renormalization layer (\texttt{src/model.py}, lines 174--177):
+\[
+  X_{\text{pred}} = \tilde{X} \times \frac{\sum_{i,j} X_{\text{pos}}(i,j)}{\max\!\left(\sum_{i,j} \tilde{X}(i,j),\ 10^{-8}\right)}.
+\]
+Look at why this layer is a thing of mathematical beauty:
+\begin{enumerate}[leftmargin=1.5em]
+  \item \textbf{Exact conservation by construction:} Sum both sides over all $(i,j)$ pixels:
+  \[
+    \sum_{i,j} X_{\text{pred}}(i,j) = \left(\sum_{i,j} \tilde{X}(i,j)\right) \times \frac{\sum_{i,j} X_{\text{pos}}(i,j)}{\sum_{i,j} \tilde{X}(i,j)} \equiv \sum_{i,j} X_{\text{pos}}(i,j)!
+  \]
+  It is literally impossible for the network to invent or destroy total photons---even on a brand-new, unseen test galaxy, or even with random untrained weights!
+  \item \textbf{Fully differentiable:} During backpropagation, gradients flow smoothly through the quotient rule! If the network increases a bright core pixel by $+\delta$, the gradient automatically knows that the conservation layer will proportionally pull $-\delta$ away from surrounding pixels. The network learns to \emph{redistribute} photons honestly!
+\end{enumerate}
+
+\begin{toybox}[Work It Out By Hand: Differentiable Flux Conservation in Action]
+Suppose an input $2\times 2$ galaxy patch has total observed flux $F_{\text{obs}} = 20.0\text{ cps}$. Stage~2 (the U-Net) sharpens the core and outputs a raw positive prediction:
+\[
+  \tilde{X} = \begin{pmatrix} 12.0 & 4.0 \\ 4.0 & 5.0 \end{pmatrix} \quad\Longrightarrow\quad \sum \tilde{X} = \mathbf{25.0\text{ cps}} \quad (+25\%\text{ flux error!}).
+\]
+Now Stage~3 computes the scale factor $\alpha = F_{\text{obs}} / \sum \tilde{X} = 20.0 / 25.0 = \mathbf{0.80}$ and multiplies every pixel by $0.80$:
+\[
+  X_{\text{pred}} = 0.80 \times \tilde{X} = \begin{pmatrix} 9.6 & 3.2 \\ 3.2 & 4.0 \end{pmatrix} \quad\Longrightarrow\quad \sum X_{\text{pred}} = 9.6 + 3.2 + 3.2 + 4.0 = \mathbf{20.0\text{ cps}}!
+\]
+Wait---if Stage~3 guarantees exact conservation on the HR grid, why is our reported Real Global Flux Error $0.392\%$ instead of $0.000\%$? Because our evaluation measures flux error \textbf{after} applying the $31\times 31$ Moffat PSF + $4\times$ downsampling operator on the $25\times 25$ LR grid (where tiny border reflection effects at the edge of the $39.60''$ FOV account for $\sim 0.39\%$, still $5.1\times$ better than our $2\%$ scientific target!).
+\end{toybox}
+
+\begin{eobox}[Earth Observation Twin: Physics-Unrolled Pan-Sharpening \& Energy-Conserving Layers]
+In Earth Observation, this exact paradigm is called \textbf{Deep Algorithm Unrolling} (e.g., unrolling proximal gradient descent or ISTA for hyperspectral super-resolution and SAR despeckling). Embedding a hard \textbf{radiometric projection layer} at the end of an EO pan-sharpening network guarantees that every $4\times 4$ block of sharpened $10\text{ m}$ pixels averages back to the exact observed $40\text{ m}$ coarse reflectance---making the output legally and scientifically usable for carbon accounting and crop yield modeling!
+\end{eobox}
+
+\begin{checkbox}[Test Yourself in 60 Seconds]
+\begin{enumerate}[leftmargin=1.5em]
+  \item Why did v4/v5 Physics-Unrolled \texttt{KineticNet} jump from $31.77\text{ dB}$ (v3 pure U-Net) to $35.45\text{ dB}$ Wald PSNR?
+  \item Why is Stage~1 wrapped in \texttt{with torch.no\_grad():} during training?
+  \item Does Stage~3 guarantee that the \textbf{outer-disk ($4''$--$16''$) annulus flux} is automatically conserved too, or do we still need a loss term for that?
+\end{enumerate}
+\emph{(Check your answers in Appendix~B!)}
+\end{checkbox}

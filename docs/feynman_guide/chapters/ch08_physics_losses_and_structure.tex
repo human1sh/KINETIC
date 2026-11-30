@@ -1,0 +1,110 @@
+\chapter{Physics-Informed Losses: Forward PSF, Structure \& Annuli}
+
+\section{The Story: How Do You Train Without High-Resolution Ground Truth?}
+
+Pause and notice a mind-bending fact about real GALEX FUV + SDSS $r$-band data: \textbf{we do NOT have a ground-truth $1.3''$ sharp FUV image of these 193 galaxies!} No space telescope has taken $1.3''$ FUV photos of this entire catalog---if one had, we wouldn't need KINETIC!
+
+So how on earth can you train a neural network when you never have the sharp answer key $X_{\text{HR}}^{\text{true}}$?
+
+You use \textbf{Self-Supervised Forward-Physics Consistency}! Even though we don't know $X_{\text{HR}}^{\text{true}}$, we \emph{do} know the exact real observation $Y_{\text{LR}}^{\text{obs}}$ ($25\times 25$) and the exact telescope physics $\mathcal{A}$ (our $31\times 31$ Moffat PSF + $4\times$ sum-pool). So we take the network's sharp $100\times 100$ prediction $X_{\text{HR}}^{\text{pred}}$, push it back through the simulated telescope:
+\[
+  \hat{Y}_{\text{LR}} = \mathcal{A}(X_{\text{HR}}^{\text{pred}}),
+\]
+and demand that the simulated blurry image $\hat{Y}_{\text{LR}}$ matches the real GALEX observation $Y_{\text{LR}}^{\text{obs}}$ in \textbf{every} physically meaningful way!
+
+\section{The Five Terms of \texttt{KineticPhysicsLoss} (\texttt{src/loss.py})}
+
+A single pixel-wise loss is never enough for an ill-posed inverse problem. In \texttt{src/loss.py}, \texttt{KineticPhysicsLoss} combines four active physics terms (plus an optional coarse-disk term):
+\[
+  \mathcal{L}_{\text{total}} = \mathcal{L}_{\text{PSF+struct}} + \lambda_{\text{flux}}\,\mathcal{L}_{\text{flux}} + \lambda_{\text{TV}}\,\mathcal{L}_{\text{TV}} + \lambda_{\text{leak}}\,\mathcal{L}_{\text{leak}},
+\]
+with tuned weights from \texttt{configs/default.yaml}: $\lambda_{\text{flux}} = 1.0$, $\lambda_{\text{TV}} = 0.0005$, $\lambda_{\text{leak}} = 0.002$, and \texttt{outskirt\_weight} $= 2.0$.
+
+Let us walk through each term like a physicist:
+
+\subsection*{1. Outskirt-Weighted Forward-PSF Pixel + Directional Structural Gradient Loss ($\mathcal{L}_{\text{PSF+struct}}$)}
+First, we normalize residuals by the galaxy's peak LR intensity $M = \max(Y_{\text{LR}}^{\text{obs}})$ so faint and bright galaxies contribute equally to training gradients: $d = (\hat{Y}_{\text{LR}} - Y_{\text{LR}}^{\text{obs}}) / M$. Next, we weight faint outer-disk pixels up to $2.0\times$ more heavily than bright core pixels:
+\[
+  w(i,j) = 1.0 + (2.0 - 1.0)\cdot\left(1 - \frac{Y_{\text{LR}}^{\text{obs}}(i,j)}{M}\right) \in [1.0,\ 2.0].
+\]
+Then we combine weighted $L_1$ (robust to Poisson spikes), weighted $L_2$ (smooth global convergence), and **directional finite-difference structural gradients ($\partial_x, \partial_y$)**:
+\[
+  \mathcal{L}_{\text{struct}} = \operatorname{mean}\!\left|\partial_y \hat{Y}_{\text{LR}} - \partial_y Y_{\text{LR}}^{\text{obs}}\right| + \operatorname{mean}\!\left|\partial_x \hat{Y}_{\text{LR}} - \partial_x Y_{\text{LR}}^{\text{obs}}\right|,
+\]
+\[
+  \mathcal{L}_{\text{PSF+struct}} = \operatorname{mean}\!\big(w |d|\big) + 0.5\sqrt{\operatorname{mean}\!\big(w d^2\big) + 10^{-8}} + 0.35\,\mathcal{L}_{\text{struct}}.
+\]
+Adding that $0.35\,\mathcal{L}_{\text{struct}}$ term in v5 was a game-changer: matching spatial derivatives $(\partial_x, \partial_y)$ forced the predicted spiral ridges and core slopes to align cleanly with the real GALEX intensity slopes, cutting Wald $R_e$ structural error from $7.91\%$ (v4) all the way down to \textbf{3.82\%} (v5)!
+
+\subsection*{2. Global + Outer-Disk ($4''$--$16''$) Radial Annulus Conservation ($\mathcal{L}_{\text{flux}}$)}
+Remember our question at the end of Chapter~7? Even if \emph{total} flux is conserved, a naughty network could steal $30\%$ of the photons from the faint outer disk ($4''$--$16''$) and dump them into the bright inner core ($< 4''$)---keeping global flux error at $0\%$ while completely destroying radial star-formation measurements! (That is literally what happened in v1 when $\lambda_{\text{flux}} = 0$: outer disks collapsed and $\Delta R_e$ went haywire!)
+
+To stop core-to-outskirt photon theft, \texttt{src/loss.py} draws an explicit radial mask $\mathcal{M}_{\text{ann}}$ covering $4.0'' < r \le 16.0''$ on the $25\times 25$ LR grid and penalizes \emph{both} global and outer-disk flux drift:
+\[
+  \mathcal{L}_{\text{flux}} = \frac{\left|\sum \hat{Y}_{\text{LR}} - \sum Y_{\text{LR}}^{\text{obs}}\right|}{\sum Y_{\text{LR}}^{\text{obs}} + 10^{-8}} + 1.5\,\frac{\left|\sum_{\mathcal{M}_{\text{ann}}} \hat{Y}_{\text{LR}} - \sum_{\mathcal{M}_{\text{ann}}} Y_{\text{LR}}^{\text{obs}}\right|}{\sum_{\mathcal{M}_{\text{ann}}} Y_{\text{LR}}^{\text{obs}} + 10^{-6}}.
+\]
+
+\begin{figure}[H]
+\centering
+\begin{tikzpicture}[scale=0.9]
+  % Cutout square
+  \draw[fill=SoftBg,draw=PrimaryNavy,thick] (-2.6,-2.6) rectangle (2.6,2.6);
+  % Outer annulus 4" - 16"
+  \fill[ToyBg] (0,0) circle (2.1cm);
+  \draw[ToyGreen,ultra thick,dashed] (0,0) circle (2.1cm);
+  % Inner core < 4"
+  \fill[AstroBg] (0,0) circle (0.65cm);
+  \draw[AstroPurple,ultra thick] (0,0) circle (0.65cm);
+  \fill[AstroPurple] (0,0) circle (2pt);
+
+  % Radius annotations
+  \draw[-{Stealth[length=2mm]},AstroPurple,thick] (0,0) -- (0.65,0) node[midway,above,font=\tiny\bfseries]{$4''$};
+  \draw[-{Stealth[length=2mm]},ToyGreen,thick] (0,0) -- (-1.48,1.48) node[midway,left,font=\tiny\bfseries]{$16''$};
+
+  % Labels outside
+  \node[AstroPurple,font=\scriptsize\bfseries,right] at (3.0,1.2) {Inner Core ($r \le 4''$, $<1$ FUV FWHM)};
+  \node[ToyGreen,font=\scriptsize\bfseries,right] at (3.0,0.0) {Outer-Disk Annulus ($4'' < r \le 16''$)};
+  \node[PrimaryNavy,font=\scriptsize\bfseries,right] at (3.0,-1.2) {Full Cutout FOV ($39.6'' \times 39.6''$, half-FOV $= 19.8''$)};
+
+  \draw[AstroPurple,thin] (0.55,0.35) -- (2.95,1.2);
+  \draw[ToyGreen,thin] (1.6,0.0) -- (2.95,0.0);
+  \draw[PrimaryNavy,thin] (2.6,-1.2) -- (2.95,-1.2);
+\end{tikzpicture}
+\caption{Geometric regions audited by \texttt{KineticPhysicsLoss} and \texttt{src/photometry.py}. Enforcing $1.5\times$ weighted flux conservation inside the $4''$--$16''$ outer-disk annulus prevents the network from stealing faint outer-disk photons to artificially inflate the central starburst core.}
+\label{fig:ch08_annulus}
+\end{figure}
+
+\subsection*{3. Edge-Aware Total Variation ($\mathcal{L}_{\text{TV}}$)}
+Ordinary Total Variation ($\sum |\nabla X|$) smooths out noise everywhere---including blunting sharp real spiral arms! KINETIC weights TV \emph{inversely} by the sharp SDSS $r$-band optical gradient:
+\[
+  \mathcal{L}_{\text{TV}} = \operatorname{mean}\!\left(e^{-5|\partial_y I_r|}\,|\partial_y \hat{X}_{\text{HR}}|\right) + \operatorname{mean}\!\left(e^{-5|\partial_x I_r|}\,|\partial_x \hat{X}_{\text{HR}}|\right).
+\]
+In empty sky where SDSS is flat ($|\nabla I_r| \approx 0$), $e^{0} = 1$, so TV gently silences Poisson background ringing. Right on top of a crisp spiral arm where $|\nabla I_r|$ is large, $e^{-5|\nabla I_r|} \approx 0$, turning TV \emph{off} so the UV arm stays razor-sharp!
+
+\subsection*{4. Anti-Optical-Leakage Penalty ($\mathcal{L}_{\text{leak}}$)}
+What if an old red galaxy has a huge optical edge ($|\nabla I_r|$ is large), yet the raw UV input is completely flat ($|\nabla X_{\text{init}}| \approx 0$)? \texttt{\_gradient\_leakage\_penalty} computes the excess residual gradient beyond $2\times$ the UV input gradient, multiplied by $|\nabla I_r|$:
+\[
+  \mathcal{L}_{\text{leak}} = \operatorname{mean}\!\Big(\max\big(|\nabla \Delta X| - 2|\nabla X_{\text{init}}|,\ 0\big) \cdot |\nabla I_r|\Big).
+\]
+If the UV data shows real structure, the penalty is zero. If the network tries to copy a fake optical edge into a UV-dark galaxy, $\mathcal{L}_{\text{leak}}$ immediately slaps its wrist!
+
+\begin{toybox}[Work It Out By Hand: Edge-Aware TV Weight on Sky vs.\ Spiral Arm]
+Look at the edge-aware weight $w_{\text{TV}} = e^{-5|\partial_x I_r|}$ at two pixels:
+\begin{enumerate}[leftmargin=1.5em]
+  \item \textbf{Empty sky background:} Optical gradient $|\partial_x I_r| = 0.01 \;\Rightarrow\; w_{\text{TV}} = e^{-0.05} = \mathbf{0.951}$. Full smoothing! Background speckle gets wiped out.
+  \item \textbf{Sharp spiral arm edge:} Optical gradient $|\partial_x I_r| = 0.60 \;\Rightarrow\; w_{\text{TV}} = e^{-3.0} = \mathbf{0.050}$. TV drops by \textbf{19$\times$}, giving the UV spiral arm full permission to form a sharp edge!
+\end{enumerate}
+\end{toybox}
+
+\begin{eobox}[Earth Observation Twin: Cross-Band Thermal/Optical Pan-Sharpening Guardrails]
+In satellite thermal pan-sharpening (fusing $100\text{ m}$ Landsat thermal with $10\text{ m}$ Sentinel-2 optical), the \#1 scientific failure mode is \textbf{albedo leakage}: a dark asphalt road and a dark wet field look identical in optical bands, yet have completely opposite temperatures! KINETIC's combination of edge-aware TV, regional annulus energy conservation, and anti-optical-leakage gradient penalty maps 1-to-1 onto anti-albedo-leakage regularizers in EO thermal super-resolution.
+\end{eobox}
+
+\begin{checkbox}[Test Yourself in 60 Seconds]
+\begin{enumerate}[leftmargin=1.5em]
+  \item Why does \texttt{KineticPhysicsLoss} divide $(\hat{Y}_{\text{LR}} - Y_{\text{LR}}^{\text{obs}})$ by $M = \max(Y_{\text{LR}}^{\text{obs}})$ for every galaxy?
+  \item What physical failure happened in v1 when $\lambda_{\text{flux}} = 0.0$?
+  \item Why is \texttt{dy\_guide.detach()} called inside \texttt{\_gradient\_leakage\_penalty}?
+\end{enumerate}
+\emph{(Check your answers in Appendix~B!)}
+\end{checkbox}

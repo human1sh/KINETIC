@@ -1,0 +1,147 @@
+\chapter{Invertible Luptitude Scaling, SPADE Modulation, and Differentiable Flux Conservation}
+\label{ch:architecture}
+
+\section{The Astronomical Dynamic-Range Dilemma and Lupton's Arcsinh Bijection}
+
+Galaxy surface brightness spans $3$ to $5$ orders of magnitude between a compact nuclear starburst core and diffuse $4''$--$16''$ tidal tails. Feeding raw linear flux $x \in [0, x_{\max}]$ directly into a standard U-Net causes a severe gradient imbalance: $95\%$ of the feature variance resides in the central $10\times 10$ core pixels, leaving faint outer-disk star-forming knots invisible to convolutional filters. Conversely, applying a logarithmic stretch $\log(x + \epsilon)$ diverges as $x \to 0^+$ and amplifies empty sky noise wildly.
+
+In 1999, Lupton, Gunn, and Szalay solved this exact problem for the Sloan Digital Sky Survey by introducing \textbf{inverse hyperbolic sine (arcsinh) magnitudes}, universally known as \textbf{Luptitudes}. KINETIC embeds the Luptitude transform directly as an exact, differentiable, invertible bijection inside \texttt{KineticNet.forward} (\texttt{src/model.py}).
+
+\begin{derivebox}[First-Principles Derivation: Luptitude Bijection and Asymptotic Regimes]
+Given the Stage-1 RL estimate $x_{\text{RL}} \in \mathbb{R}_{\ge 0}^{H\times W}$, define the per-galaxy adaptive softening parameter:
+\begin{equation}
+  s_{\max} = \max\!\left(\max_{i,j} x_{\text{RL}}[i,j],\, 10^{-6}\right), \qquad b = 0.05\, s_{\max}.
+  \label{eq:luptitude_softening}
+\end{equation}
+The forward Luptitude mapping $\mathcal{T}_b : \mathbb{R} \to \mathbb{R}$ and its exact analytical inverse $\mathcal{T}_b^{-1}$ are:
+\begin{equation}
+  u = \mathcal{T}_b(x) = \operatorname{asinh}\!\left(\frac{x}{b}\right), \qquad x = \mathcal{T}_b^{-1}(u) = b \sinh(u).
+  \label{eq:luptitude_bijection}
+\end{equation}
+Differentiating with respect to $x$ yields the local compression Jacobian:
+\begin{equation}
+  \frac{\partial u}{\partial x} = \frac{1}{\sqrt{x^2 + b^2}} = \frac{1}{b\sqrt{1 + (x/b)^2}}.
+  \label{eq:luptitude_deriv}
+\end{equation}
+Examine its two physical regimes:
+\begin{enumerate}[leftmargin=1.4em]
+  \item \textbf{Faint Outskirts \& Sky ($x \ll b = 0.05\, s_{\max}$):}
+  \[
+    \operatorname{asinh}\!\left(\frac{x}{b}\right) = \frac{x}{b} - \frac{1}{6}\left(\frac{x}{b}\right)^3 + \mathcal{O}\!\left(\frac{x^5}{b^5}\right), \qquad \frac{\partial u}{\partial x} \approx \frac{1}{b} = \text{const}.
+  \]
+  The transform behaves \emph{linearly} near zero, preserving exact sky-noise symmetry without logarithmic singularities!
+  \item \textbf{Bright Starburst Core ($x \gg b$, up to $x/b = 20$ at the peak):}
+  \[
+    \operatorname{asinh}\!\left(\frac{x}{b}\right) \approx \ln\!\left(\frac{2x}{b}\right), \qquad \frac{\partial u}{\partial x} \approx \frac{1}{x}.
+  \]
+  The transform behaves \emph{logarithmically} in the bright core, compressing a $20:1$ peak-to-softening ratio down to $\operatorname{asinh}(20) = \ln(20 + \sqrt{401}) \approx 3.6888795$!
+\end{enumerate}
+\end{derivebox}
+
+This exact constant $3.6888795 = \operatorname{asinh}(20)$ is why line~145 of \texttt{src/model.py} normalizes the U-Net input as \texttt{uv\_enc\_in = u\_in / 3.6888795}, mapping the entire dynamic range $[0, s_{\max}]$ strictly into $[0, 1]$!
+
+\subsection{Bounded Residual Prediction in Luptitude Space}
+
+Instead of predicting raw intensity, Stage 2 predicts a bounded residual $\Delta u \in (-0.45, +0.45)$ added to $u_{\text{in}}$:
+\begin{equation}
+  \Delta u = 0.45 \tanh\bigl(\operatorname{Conv}_{1\times 1}(d_1)\bigr), \qquad u_{\text{out}} = \max(u_{\text{in}} + \Delta u,\, 0), \qquad \tilde{x} = b \sinh(u_{\text{out}}).
+  \label{eq:bounded_luptitude_res}
+\end{equation}
+Using the inverse Jacobian $\frac{\partial x}{\partial u} = b \cosh(u) = \sqrt{x^2 + b^2}$, a bounded residual $|\Delta u| \le 0.45$ produces a multiplicative fractional refinement in the bright core bounded by:
+\begin{equation}
+  e^{-0.45} \approx 0.638 \le \frac{\tilde{x}}{x_{\text{RL}}} \le e^{+0.45} \approx 1.568 \qquad (\text{i.e., } \pm 57\% \text{ maximum refinement}),
+\end{equation}
+while in the faint outskirts ($x \ll b$), it acts as a gentle additive correction bounded by $\pm 0.45\, b$. Moreover, zero-initializing \texttt{out\_conv.weight} and \texttt{out\_conv.bias} guarantees $\Delta u \equiv 0 \implies \tilde{x} \equiv x_{\text{RL}}^{(12)}$ at Epoch 0!
+
+\section{Dual-Branch Encoder with Bounded SPADE Optical Modulation}
+
+How should $1.3''$ SDSS $r$-band optical morphology guide $4.2''$ GALEX FUV restoration without leaking bright optical bulges into UV-quenched regions?
+
+Simple channel concatenation (\texttt{[FUV, SDR]}) allows convolutional filters to add optical intensity directly into the UV feature stream, causing catastrophic optical-to-UV hallucination on red-and-dead ellipticals (such as \texttt{gal\_189} and \texttt{gal\_111}). Instead, KINETIC separates the two modalities into parallel 3-level encoders ($32 \to 64 \to 128$ channels, \texttt{ConvBlock} with $3\times 3$ convolutions, \texttt{GroupNorm} with $\min(8, C)$ groups, and \texttt{SiLU}) coupled via \textbf{SPADE-style Bounded Affine Modulation} (\texttt{OpticalSpatialModulator}, inspired by Park et al., 2019).
+
+First, the optical guide branch receives a 3-channel structural stack built by \texttt{\_extract\_guide\_stack}:
+\begin{equation}
+  G_{\text{in}} = \bigl[\, g,\; S_x * g,\; S_y * g \,\bigr] \in \mathbb{R}^{3\times H\times W},
+\end{equation}
+where $g = \operatorname{asinh}(\text{SDR} / P_{99}(|\text{SDR}|))$ and $S_x, S_y$ are fixed $3\times 3$ Sobel directional gradient kernels. At each encoder scale $\ell \in \{1, 2, 3\}$, the optical feature map $G_\ell$ modulates the UV feature map $U_\ell$ via:
+\begin{align}
+  h_\ell &= \operatorname{SiLU}\bigl(\operatorname{Conv}_{3\times 3}(G_\ell)\bigr), \\
+  \gamma_\ell &= 1.0 + 0.5 \tanh\bigl(\operatorname{Conv}_{1\times 1}^{(\gamma)}(h_\ell)\bigr) \in (0.5,\, 1.5), \label{eq:spade_gamma}\\
+  \beta_\ell &= 0.25 \tanh\bigl(\operatorname{Conv}_{1\times 1}^{(\beta)}(h_\ell)\bigr) \in (-0.25,\, +0.25), \label{eq:spade_beta}\\
+  \tilde{U}_\ell &= U_\ell \odot \gamma_\ell + \beta_\ell. \label{eq:spade_mod}
+\end{align}
+
+\begin{pitfallbox}[Why Bounded $(\gamma, \beta)$ Prevents Optical Hallucination]
+Because $\gamma_\ell$ is strictly bounded in $(0.5, 1.5)$ and $\beta_\ell$ in $(-0.25, +0.25)$:
+\begin{enumerate}[leftmargin=1.4em]
+  \item Where UV emission is genuinely present ($U_\ell > 0$), $\gamma_\ell$ can sharpen or attenuate UV edges along optical spiral arms and clumps by up to $\pm 50\%$.
+  \item Where UV emission is absent (empty sky or a UV-quenched red elliptical bulge), the multiplicative term $U_\ell \odot \gamma_\ell \approx 0$ cannot amplify zero UV signal, and the tiny bounded bias $|\beta_\ell| < 0.25$ is easily suppressed by the residual head and the anti-leakage loss!
+\end{enumerate}
+\end{pitfallbox}
+
+\section{Stage 3: Differentiable Radiometric Flux-Conservation Layer}
+
+Even with a strong flux penalty in the loss function (as we discovered in Ablation v3, Chapter~\ref{ch:ablation}), a soft loss alone leaves a $2.84\%$ global photometric drift. KINETIC eliminates global flux drift \emph{architecturally} via Stage 3, a parameter-free differentiable projection onto the simplex of constant total flux:
+\begin{equation}
+  \hat{x} = \Pi_{\text{flux}}(\tilde{x};\, F_{\text{target}}) = \tilde{x} \cdot \frac{F_{\text{target}}}{\max\!\left(\sum_{p,q} \tilde{x}_{p,q},\, \varepsilon\right)}, \qquad F_{\text{target}} = \sum_{p,q} \max(x^{(0)}_{p,q},\, 0),
+  \label{eq:flux_layer}
+\end{equation}
+with $\varepsilon = 10^{-8}$. By construction, whenever $\sum \tilde{x} > \varepsilon$, $\hat{x} \ge 0$ and $\sum_{i,j} \hat{x}_{i,j} \equiv F_{\text{target}}$ to machine precision ($\sim 10^{-7}$ in FP32)!
+
+\begin{derivebox}[First-Principles Derivation: Exact Jacobian of $\Pi_{\text{flux}}$]
+Let $S = \sum_{p,q} \tilde{x}_{p,q} > \varepsilon$ and $c = F_{\text{target}} / S$. Differentiating $\hat{x}_{i,j} = F_{\text{target}} \tilde{x}_{i,j} / S$ with respect to $\tilde{x}_{m,n}$ gives:
+\begin{equation}
+  \frac{\partial \hat{x}_{i,j}}{\partial \tilde{x}_{m,n}} = \frac{F_{\text{target}}}{S} \left(\delta_{im}\delta_{jn} - \frac{\tilde{x}_{i,j}}{S}\right) = c\,\delta_{im}\delta_{jn} - \frac{\hat{x}_{i,j}}{S}.
+  \label{eq:flux_jacobian}
+\end{equation}
+In backpropagation, for any upstream loss gradient $g_{i,j} = \partial\mathcal{L}/\partial \hat{x}_{i,j}$, the vector--Jacobian product (VJP) is:
+\begin{equation}
+  \frac{\partial \mathcal{L}}{\partial \tilde{x}_{m,n}}
+  = \sum_{i,j} g_{i,j} \frac{\partial \hat{x}_{i,j}}{\partial \tilde{x}_{m,n}}
+  = \frac{F_{\text{target}}}{S}\left(g_{m,n} - \frac{\sum_{i,j} g_{i,j} \tilde{x}_{i,j}}{S}\right)
+  = c\bigl(g_{m,n} - \bar{g}_{\tilde{x}}\bigr),
+  \label{eq:flux_vjp}
+\end{equation}
+where $\bar{g}_{\tilde{x}} = \frac{\sum_{i,j} g_{i,j} \tilde{x}_{i,j}}{\sum_{i,j} \tilde{x}_{i,j}}$ is the flux-weighted mean gradient!
+\end{derivebox}
+
+Equation~\eqref{eq:flux_vjp} has a beautiful physical interpretation: \textbf{Stage 3 projects every gradient update onto the zero-sum tangent space of flux-conserving redistributions!} If the network wants to increase flux in the starburst core ($g_{m,n} < \bar{g}_{\tilde{x}}$), backpropagation automatically pulls an equal amount of flux out of the PSF wings ($g_{m,n} > \bar{g}_{\tilde{x}}$) rather than creating or destroying photons.
+
+\section{Exact Elementary ONNX Reparameterization of $\operatorname{asinh}$ and $\sinh$}
+
+During ONNX opset-18 export (\texttt{src/export\_onnx.py}), many edge runtimes and dynamic INT8 quantizers lack native kernels for transcendental hyperbolic ops (\texttt{Asinh}, \texttt{Sinh}). KINETIC avoids all custom ops by expressing both directions of the Luptitude bijection through universally supported elementary primitives (\texttt{Log}, \texttt{Sqrt}, \texttt{Exp}):
+\begin{align}
+  \operatorname{asinh}(z) &= \ln\!\left(z + \sqrt{z^2 + 1}\right), \qquad \forall\, z \ge 0, \label{eq:onnx_asinh} \\
+  \sinh(u) &= \frac{1}{2}\left(e^{u} - e^{-u}\right), \qquad \forall\, u \ge 0. \label{eq:onnx_sinh}
+\end{align}
+Because $z = x_{\text{RL}}/b \ge 0$ and $u_{\text{out}} \ge 0$ are strictly non-negative, Equation~\eqref{eq:onnx_asinh} suffers \textbf{zero catastrophic cancellation} (cancellation only occurs for $z \ll -1$, which is impossible here!), and for $u_{\text{out}} \in [0, 4.14]$ (since $\operatorname{asinh}(20) + 0.45 = 4.139$), $e^{u_{\text{out}}} \le 62.7$ has zero floating-point overflow risk. As verified in Chapter~\ref{ch:onnx}, this yields a maximum FP32 discrepancy between PyTorch and ONNX Runtime of just $1.16 \times 10^{-7}$ across all $24$ test galaxies!
+
+\section{Layer-by-Layer Tensor Geometry and Parameter Budget}
+
+Table~\ref{tab:kineticnet_shapes} documents the exact tensor shapes and architectural flow for a $100\times 100$ full-galaxy input with \texttt{base\_ch = 32} ($\approx 1.1\text{M}$ trainable parameters, $4.94\text{ MB}$ PyTorch checkpoint).
+
+\begin{table}[H]
+\centering
+\caption{Complete Tensor Geometry of the 3-Stage \texttt{KineticNet} Architecture ($H = W = 100$, \texttt{base\_ch = 32}).}
+\label{tab:kineticnet_shapes}
+\scriptsize
+\renewcommand{\arraystretch}{1.20}
+\begin{tabularx}{\textwidth}{l l l X}
+\toprule
+\textbf{Stage / Module} & \textbf{Input Shape} & \textbf{Output Shape} & \textbf{Operation \& Physical Role} \\
+\midrule
+Stage 1: \texttt{\_unrolled\_rl\_deconv} & $[B, 1, 100, 100]$ & $[B, 1, 100, 100]$ & $12$ fixed-kernel $31\times 31$ Moffat RL iterations (detached in train; $0$ learnable params). \\
+Luptitude Forward $\mathcal{T}_b$ & $[B, 1, 100, 100]$ & $[B, 1, 100, 100]$ & $u_{\text{in}} = \ln(z + \sqrt{z^2+1})$, normalized by $\operatorname{asinh}(20) = 3.6888795$. \\
+Guide Sobel Stack & $[B, 1, 100, 100]$ & $[B, 3, 100, 100]$ & $[g,\, S_x * g,\, S_y * g]$ structural optical edge stack. \\
+Level 1 (\texttt{uv\_enc1}, \texttt{guide\_enc1}, \texttt{mod1}) & $[B, 1/3, 100, 100]$ & $[B, 32, 100, 100]$ & Two $3\times 3$ Conv+GN+SiLU blocks + bounded SPADE $(\gamma_1, \beta_1)$. \\
+Level 2 (\texttt{AvgPool2d(2)} + \texttt{enc2} + \texttt{mod2}) & $[B, 32, 100, 100]$ & $[B, 64, 50, 50]$ & Half-scale multi-resolution features + SPADE $(\gamma_2, \beta_2)$. \\
+Level 3 (\texttt{AvgPool2d(2)} + \texttt{enc3} + \texttt{mod3}) & $[B, 64, 50, 50]$ & $[B, 128, 25, 25]$ & Coarse-grid ($1.584''$) receptive field + SPADE $(\gamma_3, \beta_3)$. \\
+Bottleneck (\texttt{bottleneck}) & $[B, 128, 25, 25]$ & $[B, 128, 25, 25]$ & Global context aggregation across full $39.6''$ galaxy disk. \\
+Decoder 2 (\texttt{up2} + concat $u_2$ + \texttt{dec2}) & $[B, 128, 25, 25]$ & $[B, 64, 50, 50]$ & $2\times 2$ transposed conv + skip connection fusion. \\
+Decoder 1 (\texttt{up1} + concat $u_1$ + \texttt{dec1}) & $[B, 64, 50, 50]$ & $[B, 32, 100, 100]$ & Full-resolution ($0.396''$) detail recovery. \\
+Residual Head (\texttt{out\_conv}) & $[B, 32, 100, 100]$ & $[B, 1, 100, 100]$ & Zero-init $1\times 1$ conv; $\Delta u = 0.45\tanh(\cdot)$; clamp $u_{\text{out}} \ge 0$. \\
+Luptitude Inverse $\mathcal{T}_b^{-1}$ & $[B, 1, 100, 100]$ & $[B, 1, 100, 100]$ & $\tilde{x} = \frac{b}{2}(e^{u_{\text{out}}} - e^{-u_{\text{out}}})$ back to exact $\text{cps}/\text{px}_{\text{HR}}$. \\
+Stage 3: Flux Projection $\Pi_{\text{flux}}$ & $[B, 1, 100, 100]$ & $[B, 1, 100, 100]$ & $\hat{x} = \tilde{x} \cdot (F_{\text{target}} / \max(\sum \tilde{x}, 10^{-8}))$ exact global flux conservation. \\
+\bottomrule
+\end{tabularx}
+\end{table}

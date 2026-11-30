@@ -1,0 +1,125 @@
+\chapter{Composite Physics-Informed Objective Function}
+\label{ch:loss}
+
+\section{Anatomy of $\mathcal{L}_{\text{KINETIC}}$}
+
+Because real $1.3''$ FUV ground truth does not exist for archival GALEX galaxies, KINETIC is trained in a \textbf{self-supervised physics-consistent regime}: every high-resolution prediction $\hat{x} \in \mathbb{R}_{\ge 0}^{100\times 100}$ is passed through the exact differentiable forward imaging operator $\mathcal{A}(\hat{x}) = D_4(H * \hat{x}) \in \mathbb{R}_{\ge 0}^{25\times 25}$ and compared against the observed coarse GALEX image $y \in \mathbb{R}^{25\times 25}$.
+
+The complete objective function implemented in \texttt{KineticPhysicsLoss} (\texttt{src/loss.py}) is a five-term physics-constrained composite loss:
+\begin{equation}
+  \mathcal{L}_{\text{KINETIC}}
+  = \mathcal{L}_{\text{PSF}}
+  + \lambda_{\text{flux}}\, \mathcal{L}_{\text{flux}}
+  + \lambda_{\text{TV}}\, \mathcal{L}_{\text{TV}}
+  + \lambda_{\text{disk}}\, \mathcal{L}_{\text{disk}}
+  + \lambda_{\text{leak}}\, \mathcal{L}_{\text{leak}},
+  \label{eq:total_loss}
+\end{equation}
+with production v5 hyperparameters from \texttt{configs/default.yaml}: $\lambda_{\text{flux}} = 1.0$, $\lambda_{\text{TV}} = 0.0005$, $\lambda_{\text{disk}} = 0.0$ (superseded by the explicit $4''$--$16''$ annulus flux term), $\lambda_{\text{leak}} = 0.002$, and outskirt weight $w_{\text{out}} = 2.0$.
+
+\section{Term 1: Outskirt-Weighted Forward-PSF Fidelity \& Directional Gradient Consistency}
+
+Let $\hat{y} = \mathcal{A}(\hat{x}) = D_4(H * \hat{x})$ be the forward-modeled LR prediction, and normalize residuals by the per-galaxy peak observed intensity $M_y = \max(\max_{u,v} y_{u,v},\, 10^{-8})$ so that shallow ($90\text{ s}$) and deep ($30{,}000\text{ s}$) galaxies contribute equally to the batch gradient:
+\begin{equation}
+  e_{u,v} = \frac{\hat{y}_{u,v} - y_{u,v}}{M_y}.
+\end{equation}
+
+\subsection{Outskirt Spatial Weighting}
+To prevent bright nuclear starbursts from dominating the pixel loss while outer disks drift, define the normalized intensity $r_{u,v} = \operatorname{clip}(y_{u,v} / M_y, 0, 1)$ and the spatially varying outskirt weight:
+\begin{equation}
+  W_{u,v} = 1 + (w_{\text{out}} - 1)(1 - r_{u,v}) \in [1.0,\, 2.0] \qquad (w_{\text{out}} = 2.0).
+  \label{eq:outskirt_weight}
+\end{equation}
+Faint outer-disk and tidal-tail pixels ($r_{u,v} \approx 0$) receive $2\times$ the gradient weight of the peak core ($r_{u,v} = 1$).
+
+\subsection{Directional Structural Gradient Consistency ($\partial_x, \partial_y$)}
+A pure pixelwise $L_1 + L_2$ loss allows slight radial phase shifts or blurred edges on the $25\times 25$ LR grid. Introduced in our final v5 milestone, we add explicit horizontal and vertical finite-difference gradient consistency on the forward-projected LR grid:
+\begin{align}
+  \partial_y \hat{y}_{u,v} &= \frac{\hat{y}_{u+1,v} - \hat{y}_{u,v}}{M_y}, \qquad
+  \partial_x \hat{y}_{u,v} = \frac{\hat{y}_{u,v+1} - \hat{y}_{u,v}}{M_y}, \\
+  \mathcal{L}_{\text{struct}} &= \frac{1}{(h-1)w} \sum_{u,v} |\partial_y \hat{y}_{u,v} - \partial_y y_{u,v}|
+  + \frac{1}{h(w-1)} \sum_{u,v} |\partial_x \hat{y}_{u,v} - \partial_x y_{u,v}|.
+  \label{eq:loss_struct}
+\end{align}
+Combining the outskirt-weighted $L_1$ term, the smooth Charbonnier/RMSE $L_2$ term ($\epsilon = 10^{-8}$), and $\mathcal{L}_{\text{struct}}$ yields:
+\begin{equation}
+  \mathcal{L}_{\text{PSF}}
+  = \frac{1}{hw}\sum_{u,v} W_{u,v} |e_{u,v}|
+  + 0.5 \sqrt{\frac{1}{hw}\sum_{u,v} W_{u,v} e_{u,v}^2 + 10^{-8}}
+  + 0.35\, \mathcal{L}_{\text{struct}}.
+  \label{eq:loss_psf}
+\end{equation}
+
+\section{Term 2: Global and $4''$--$16''$ Radial Annulus Flux Conservation}
+
+While Stage 3 ($\Pi_{\text{flux}}$) enforces $\sum \hat{x} = \sum \max(x^{(0)}, 0)$ on the HR grid, reflect-padding boundary interactions during $H * \hat{x}$ and radial flux redistribution between the core ($r \le 4''$) and the outer disk ($4'' < r \le 16''$) still require explicit radiometric supervision on the native LR grid.
+
+Let $y^+ = \max(y, 0)$ and define the LR radial annulus mask $M_{\text{ann}}[u,v] = \mathbb{I}\!\left(4.0'' < r_{\text{LR}}[u,v] \le 16.0''\right)$, where $r_{\text{LR}}[u,v] = 1.584'' \sqrt{(u - c_y)^2 + (v - c_x)^2}$ and $c_y = c_x = 12.0$ for the $25\times 25$ grid. The radiometric flux loss is:
+\begin{align}
+  \mathcal{L}_{\text{flux}}^{\text{global}} &= \frac{\left|\sum_{u,v} \hat{y}_{u,v} - \sum_{u,v} y^+_{u,v}\right|}{\sum_{u,v} y^+_{u,v} + 10^{-8}}, \label{eq:loss_flux_global} \\
+  \mathcal{L}_{\text{flux}}^{\text{outskirt}} &= \frac{\left|\sum_{u,v} M_{\text{ann}}[u,v]\,\max(\hat{y}_{u,v}, 0) - \sum_{u,v} M_{\text{ann}}[u,v]\, y^+_{u,v}\right|}{\sum_{u,v} M_{\text{ann}}[u,v]\, y^+_{u,v} + 10^{-6}}, \label{eq:loss_flux_outskirt} \\
+  \mathcal{L}_{\text{flux}} &= \mathcal{L}_{\text{flux}}^{\text{global}} + 1.5\, \mathcal{L}_{\text{flux}}^{\text{outskirt}}. \label{eq:loss_flux_total}
+\end{align}
+
+\begin{workedbox}[Worked KINETIC Calculation: Why $4''$--$16''$ Annulus Bounds?]
+\begin{itemize}[leftmargin=1.4em]
+  \item \textbf{Inner Radius $r_{\text{in}} = 4.0''$:} Roughly $1 \times \text{FWHM}_{\text{FUV}}$ ($4.2''$), cleanly separating the unresolved nuclear starburst core from the extended galactic disk.
+  \item \textbf{Outer Radius $r_{\text{out}} = 16.0''$:} The half-field-of-view of the $100\times 100$ ($39.60''$) cutout is $19.80''$. Stopping at $16.0''$ leaves a $3.80''$ ($\approx 2.4$ LR pixel) buffer from the cutout edge, preventing boundary-padding artifacts from contaminating the annular flux budget.
+  \item \textbf{Factor $1.5$ on $\mathcal{L}_{\text{flux}}^{\text{outskirt}}$:} Directly prevents the classic v1 failure mode where the network sucked outer-disk flux inward into the bright core to mimic sharpening.
+\end{itemize}
+\end{workedbox}
+
+\section{Term 3: Edge-Aware Anisotropic Total Variation}
+
+Standard isotropic Total Variation ($\|\nabla \hat{x}\|_1$) suppresses Poisson sky speckle but blunts sharp star-forming clumps. KINETIC weights the HR finite differences inversely by the optical SDSS guide gradient $|\nabla g|$:
+\begin{equation}
+  \mathcal{L}_{\text{TV}}
+  = \frac{1}{(H-1)W}\sum_{i,j} e^{-5|\partial_y g_{i,j}|} \frac{|\partial_y \hat{x}_{i,j}|}{M_y}
+  + \frac{1}{H(W-1)}\sum_{i,j} e^{-5|\partial_x g_{i,j}|} \frac{|\partial_x \hat{x}_{i,j}|}{M_y}.
+  \label{eq:loss_tv}
+\end{equation}
+In empty sky where $|\nabla g| \approx 0$, $e^{-5|\nabla g|} \approx 1$, enforcing strong denoising; along real galactic spiral arms or nuclear edges where $|\nabla g|$ is large, $e^{-5|\nabla g|} \to 0$, permitting crisp, unblunted UV transitions!
+
+\section{Term 4: Anti-Optical-Leakage Penalty}
+
+Finally, to prevent the SPADE optical modulator from hallucinating sharp UV edges solely because an optical edge exists (e.g., an old red bulge or dusty bar with no UV emission), KINETIC defines the normalized enhancement residual $R = (\hat{x} - x^{(0)}) / M_y$ and penalizes any excess residual gradient exceeding $2\times$ the initial UV gradient wherever the optical guide gradient is strong:
+\begin{align}
+  \mathcal{L}_{\text{leak}}
+  &= \frac{1}{(H-1)W} \sum_{i,j} \max\!\left(|\partial_y R_{i,j}| - 2\frac{|\partial_y x^{(0)}_{i,j}|}{M_y},\, 0\right) \cdot \operatorname{sg}\!\bigl(|\partial_y g_{i,j}|\bigr) \nonumber \\
+  &+ \frac{1}{H(W-1)} \sum_{i,j} \max\!\left(|\partial_x R_{i,j}| - 2\frac{|\partial_x x^{(0)}_{i,j}|}{M_y},\, 0\right) \cdot \operatorname{sg}\!\bigl(|\partial_x g_{i,j}|\bigr),
+  \label{eq:loss_leak}
+\end{align}
+where $\operatorname{sg}(\cdot)$ denotes stop-gradient (\texttt{.detach()}). Notice the elegance of the hinge threshold $2|\nabla x^{(0)}|/M_y$: where the UV image genuinely contains structure, KINETIC is free to sharpen gradients by up to $2\times$ (and more if strongly demanded by $\mathcal{L}_{\text{PSF}}$); where the UV image is completely flat ($|\nabla x^{(0)}| \approx 0$) yet optical SDSS has a steep bulge gradient $|\nabla g| \gg 0$, any hallucinated UV edge incurs an immediate linear penalty.
+
+\begin{astrobox}[EO Parallel: Spectral-Spatial Regularization in Thermal \& Hyperspectral Fusion]
+Every term in Equation~\eqref{eq:total_loss} has a direct twin in operational EO super-resolution:
+\begin{itemize}[leftmargin=1.4em]
+  \item $\mathcal{L}_{\text{PSF}}$ = Sensor MTF consistency + gradient-domain structural preservation.
+  \item $\mathcal{L}_{\text{flux}}$ = Global + regional (watershed / land-cover polygon) radiance conservation.
+  \item $\mathcal{L}_{\text{TV}}$ = Cross-bilateral / guided edge-aware denoising (preserving roads/coastlines while denoising homogeneous water/soil).
+  \item $\mathcal{L}_{\text{leak}}$ = Anti-spectral-distortion guardrail preventing VNIR roof/shadow edges from injecting false thermal or SWIR anomalies.
+\end{itemize}
+\end{astrobox}
+
+\section{Hyperparameter Balance and Failure-Mode Diagnostics}
+
+Table~\ref{tab:loss_sensitivity} summarizes the physical role of each loss weight in \texttt{configs/default.yaml} and the exact failure mode observed when a weight is either zeroed out or over-weighted.
+
+\begin{table}[H]
+\centering
+\caption{Physical Role and Failure-Mode Sensitivity of Each Term in $\mathcal{L}_{\text{KINETIC}}$.}
+\label{tab:loss_sensitivity}
+\scriptsize
+\renewcommand{\arraystretch}{1.20}
+\begin{tabularx}{\textwidth}{l c X X}
+\toprule
+\textbf{Hyperparameter} & \textbf{v5 Value} & \textbf{Failure Mode if Too Small ($\to 0$)} & \textbf{Failure Mode if Too Large} \\
+\midrule
+$w_{\text{out}}$ (outskirt weight) & $2.0$ & Bright core dominates gradients; faint tidal tails drift. & Sky noise overwhelms core deconvolution. \\
+$0.35$ on $\mathcal{L}_{\text{struct}}$ & $0.35$ & Subtle radial phase blur; higher Wald $R_e$ error ($7.91\%$ in v4). & Amplifies discrete $25\times 25$ Poisson gradient noise. \\
+$\lambda_{\text{flux}}$ (global + $1.5\times$ annulus) & $1.0$ & Outer-disk erosion ($23\%$--$43\%$ FE in v1); core flux theft. & Suppresses legitimate PSF-wing contraction (near-identity). \\
+$\lambda_{\text{TV}}$ (edge-aware TV) & $0.0005$ & Residual RL Poisson speckle in empty sky background. & Blunts compact star-forming knots and nuclear starbursts. \\
+$\lambda_{\text{leak}}$ (anti-optical leakage) & $0.002$ & Optical bulge edges leak into UV-quenched galaxies (\texttt{gal\_189}). & Rejects true optical--UV co-spatial spiral arms. \\
+\bottomrule
+\end{tabularx}
+\end{table}

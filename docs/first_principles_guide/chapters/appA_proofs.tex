@@ -1,0 +1,114 @@
+\chapter{Formal Mathematical Proofs}
+\label{app:proofs}
+
+This appendix provides complete, self-contained proofs of the four core mathematical theorems underlying KINETIC's physics, architecture, and statistical preprocessing.
+
+\section{Proof A.1: Positivity, KL Descent, and Flux Invariance of Richardson--Lucy}
+
+\begin{theorem}[Richardson--Lucy Physical Invariants]
+Let $y \in \mathbb{R}_{\ge 0}^{N}$, $x^{(0)} \in \mathbb{R}_{>0}^{N}$, and let $A \in \mathbb{R}_{\ge 0}^{N \times N}$ be the linear convolution matrix corresponding to PSF kernel $H \ge 0$ satisfying column-sum normalization $\sum_{i=1}^N A_{ij} = 1$ for all $j$ (unit-sum kernel with boundary-consistent support). Define the Richardson--Lucy iteration:
+\begin{equation}
+  x_j^{(k+1)} = x_j^{(k)} \sum_{i=1}^N A_{ij} \frac{y_i}{(A x^{(k)})_i}, \qquad j = 1, \dots, N.
+  \label{eq:app_rl}
+\end{equation}
+Then for all $k \ge 0$: (i) $x^{(k+1)} \ge 0$, (ii) $\sum_{j=1}^N x_j^{(k+1)} = \sum_{i=1}^N y_i$, and (iii) $D_{\text{KL}}(y \,\|\, A x^{(k+1)}) \le D_{\text{KL}}(y \,\|\, A x^{(k)})$.
+\end{theorem}
+
+\begin{proof}
+\textbf{(i) Non-negativity:} By induction, assume $x^{(k)} \ge 0$ with $(A x^{(k)})_i > 0$ whenever $y_i > 0$. Since $A_{ij} \ge 0$ and $y_i \ge 0$, every term in the sum~\eqref{eq:app_rl} is non-negative, hence $x_j^{(k+1)} \ge 0$.
+
+\textbf{(ii) Total-Flux Conservation:} Summing Equation~\eqref{eq:app_rl} over all $j = 1, \dots, N$ and exchanging the finite sums:
+\begin{align}
+  \sum_{j=1}^N x_j^{(k+1)}
+  &= \sum_{j=1}^N x_j^{(k)} \sum_{i=1}^N A_{ij} \frac{y_i}{(A x^{(k)})_i}
+   = \sum_{i=1}^N \frac{y_i}{(A x^{(k)})_i} \left(\sum_{j=1}^N A_{ij} x_j^{(k)}\right) \nonumber \\
+  &= \sum_{i=1}^N \frac{y_i}{(A x^{(k)})_i} (A x^{(k)})_i
+   = \sum_{i=1}^N y_i.
+\end{align}
+
+\textbf{(iii) Monotonic KL Descent (EM / Jensen's Inequality):} Define the normalized latent contribution weights $q_{ij}^{(k)} = \frac{A_{ij} x_j^{(k)}}{(A x^{(k)})_i}$, which satisfy $q_{ij}^{(k)} \ge 0$ and $\sum_{j=1}^N q_{ij}^{(k)} = 1$. Since $-\ln(\cdot)$ is convex, Jensen's inequality yields:
+\begin{align}
+  -\ln (A x^{(k+1)})_i
+  &= -\ln\!\left(\sum_{j=1}^N q_{ij}^{(k)} \frac{A_{ij} x_j^{(k+1)}}{q_{ij}^{(k)}}\right)
+   \le -\sum_{j=1}^N q_{ij}^{(k)} \ln\!\left(\frac{A_{ij} x_j^{(k+1)}}{q_{ij}^{(k)}}\right).
+\end{align}
+Multiplying by $y_i \ge 0$, summing over $i$, and subtracting $D_{\text{KL}}(y \,\|\, A x^{(k)})$ (noting $\sum_i (A x^{(k+1)})_i = \sum_j x_j^{(k+1)} = \sum_i y_i = \sum_i (A x^{(k)})_i$ for $k \ge 1$):
+\begin{align}
+  D_{\text{KL}}(y \,\|\, A x^{(k+1)}) - D_{\text{KL}}(y \,\|\, A x^{(k)})
+  &\le -\sum_{i,j} y_i q_{ij}^{(k)} \ln\!\left(\frac{x_j^{(k+1)}}{x_j^{(k)}}\right) \nonumber \\
+  &= -\sum_{j=1}^N \left(\sum_{i=1}^N y_i \frac{A_{ij} x_j^{(k)}}{(A x^{(k)})_i}\right) \ln\!\left(\frac{x_j^{(k+1)}}{x_j^{(k)}}\right) \nonumber \\
+  &= -\sum_{j=1}^N x_j^{(k+1)} \ln\!\left(\frac{x_j^{(k+1)}}{x_j^{(k)}}\right)
+   = -D_{\text{KL}}\!\bigl(x^{(k+1)} \,\|\, x^{(k)}\bigr) \le 0,
+\end{align}
+because $D_{\text{KL}}(p \,\|\, q) \ge 0$ for any two non-negative vectors with equal sum ($\sum x^{(k+1)} = \sum x^{(k)}$). Equality holds if and only if $x^{(k+1)} = x^{(k)}$.
+\end{proof}
+
+\section{Proof A.2: Invertibility, Smoothness, and Gradient Bounds of the Luptitude Bijection}
+
+\begin{theorem}[Luptitude Bijection and Exact Elementary Identities]
+For any softening constant $b > 0$, the map $\mathcal{T}_b(x) = \operatorname{asinh}(x/b)$ is a $C^\infty$ diffeomorphism from $\mathbb{R}$ onto $\mathbb{R}$ with exact inverse $\mathcal{T}_b^{-1}(u) = b\sinh(u)$, bounded first derivative $0 < \mathcal{T}_b'(x) \le 1/b$, and exact elementary representation $\mathcal{T}_b(x) = \ln(x/b + \sqrt{(x/b)^2 + 1})$.
+\end{theorem}
+
+\begin{proof}
+Let $z = x/b$ and $u = \ln(z + \sqrt{z^2 + 1})$. Since $\sqrt{z^2 + 1} > |z|$, $z + \sqrt{z^2 + 1} > 0$ for all $z \in \mathbb{R}$, so $u$ is well-defined and $C^\infty$. Computing $\frac{1}{2}(e^u - e^{-u})$:
+\begin{align}
+  e^u &= z + \sqrt{z^2 + 1}, \\
+  e^{-u} &= \frac{1}{z + \sqrt{z^2 + 1}} = \frac{\sqrt{z^2 + 1} - z}{(z^2 + 1) - z^2} = \sqrt{z^2 + 1} - z.
+\end{align}
+Subtracting yields $\sinh(u) = \frac{1}{2}\bigl[(z + \sqrt{z^2+1}) - (\sqrt{z^2+1} - z)\bigr] = z = x/b$, proving $\mathcal{T}_b^{-1}(\mathcal{T}_b(x)) = b\sinh(u) = x$. Conversely, $\mathcal{T}_b(b\sinh u) = \ln(\sinh u + \cosh u) = \ln(e^u) = u$.
+
+Differentiating with respect to $x$:
+\begin{equation}
+  \mathcal{T}_b'(x) = \frac{1}{b} \cdot \frac{1 + z/\sqrt{z^2+1}}{z + \sqrt{z^2+1}} = \frac{1}{b\sqrt{z^2+1}} = \frac{1}{\sqrt{x^2 + b^2}}.
+\end{equation}
+Since $x^2 \ge 0$ and $b > 0$, $0 < \mathcal{T}_b'(x) \le 1/b$ globally, with $\sup_{x \in \mathbb{R}} |\mathcal{T}_b'(x)| = 1/b$ achieved at $x = 0$. Hence $\mathcal{T}_b$ is globally $(1/b)$-Lipschitz with zero gradient explosion near sky background $x \approx 0$.
+\end{proof}
+
+\section{Proof A.3: Exact Jacobian and Nullspace Projection of Stage 3 ($\Pi_{\text{flux}}$)}
+
+\begin{theorem}[Jacobian and Tangent-Space Conservation of $\Pi_{\text{flux}}$]
+Let $\tilde{x} \in \mathbb{R}_{\ge 0}^{N}$ with $S = \mathbf{1}^\top \tilde{x} > \varepsilon > 0$, and define $\hat{x} = \Pi_{\text{flux}}(\tilde{x}) = (F / S)\, \tilde{x}$ for constant $F > 0$. Then:
+\begin{enumerate}[leftmargin=1.4em]
+  \item The Jacobian matrix $J = \frac{\partial \hat{x}}{\partial \tilde{x}} \in \mathbb{R}^{N\times N}$ is $J = \frac{F}{S}\left(I_N - \frac{1}{S}\tilde{x}\mathbf{1}^\top\right)$.
+  \item For every perturbation $\delta \tilde{x} \in \mathbb{R}^N$, $\mathbf{1}^\top (J\, \delta \tilde{x}) = 0$ (first-order flux conservation).
+  \item $J$ has eigenvalue $0$ along the radial scaling direction $\tilde{x}$ ($J\tilde{x} = \bm{0}$) and eigenvalue $F/S$ with multiplicity $N-1$ on the hyperplane $\{\delta : \mathbf{1}^\top \delta = 0\}$.
+\end{enumerate}
+\end{theorem}
+
+\begin{proof}
+By the quotient rule,
+\[
+  J_{ab} = \frac{\partial}{\partial \tilde{x}_b}\left(\frac{F \tilde{x}_a}{\sum_c \tilde{x}_c}\right)
+  = \frac{F \delta_{ab} S - F \tilde{x}_a \cdot 1}{S^2}
+  = \frac{F}{S}\left(\delta_{ab} - \frac{\tilde{x}_a}{S}\right),
+\]
+which in matrix form is $J = \frac{F}{S}(I_N - \frac{1}{S}\tilde{x}\mathbf{1}^\top)$. Left-multiplying by $\mathbf{1}^\top$:
+\[
+  \mathbf{1}^\top J = \frac{F}{S}\left(\mathbf{1}^\top - \frac{\mathbf{1}^\top \tilde{x}}{S}\mathbf{1}^\top\right) = \frac{F}{S}(\mathbf{1}^\top - \mathbf{1}^\top) = \bm{0}^\top.
+\]
+Hence $\mathbf{1}^\top (J \delta \tilde{x}) = 0$ identically. Right-multiplying by $\tilde{x}$ gives $J\tilde{x} = \frac{F}{S}(\tilde{x} - \frac{S}{S}\tilde{x}) = \bm{0}$, showing that pure global rescaling lies in $\ker(J)$, while for any $\delta$ with $\mathbf{1}^\top \delta = 0$, $J\delta = \frac{F}{S}\delta$.
+\end{proof}
+
+\section{Proof A.4: Zero-Exclusion Sky-Bias Theorem in Low-Count Poisson Frames}
+
+\begin{theorem}[Exact Multiplicative Sky Bias Under Zero Exclusion]
+Let $K_1, \dots, K_N \stackrel{\text{i.i.d.}}{\sim} \operatorname{Poisson}(\lambda)$ with $\lambda = B T_{\text{exp}} > 0$ and calibrated intensities $I_n = K_n / T_{\text{exp}}$. Define the zero-excluded subsample $\mathcal{Z}_+ = \{n : I_n > 0\}$. Then:
+\begin{enumerate}[leftmargin=1.4em]
+  \item The zero-excluded sample mean converges almost surely as $N \to \infty$ to $\mu_+ = \frac{B}{1 - e^{-\lambda}} > B$, with relative bias $\frac{\mu_+}{B} = \frac{1}{1 - e^{-\lambda}} \sim \frac{1}{\lambda} + \frac{1}{2}$ as $\lambda \to 0^+$.
+  \item Whenever $\lambda < \lambda^* \approx 1.25643$ (the unique positive root of $(2\lambda + 1)e^{-\lambda} = 1$), the population median of $I \mid K \ge 1$ is identically $1/T_{\text{exp}}$, yielding an exact multiplicative bias factor of $1 / \lambda = 1 / (B T_{\text{exp}})$.
+\end{enumerate}
+\end{theorem}
+
+\begin{proof}
+For (1), by the Strong Law of Large Numbers, the sample mean over $\mathcal{Z}_+$ converges almost surely to:
+\[
+  \mathbb{E}[I \mid K \ge 1] = \frac{1}{T_{\text{exp}}} \frac{\sum_{k=1}^\infty k \frac{\lambda^k e^{-\lambda}}{k!}}{P(K \ge 1)} = \frac{1}{T_{\text{exp}}} \frac{\lambda}{1 - e^{-\lambda}} = \frac{B}{1 - e^{-\lambda}}.
+\]
+Expanding $1 - e^{-\lambda} = \lambda - \frac{1}{2}\lambda^2 + \mathcal{O}(\lambda^3)$ gives $\frac{1}{1 - e^{-\lambda}} = \frac{1}{\lambda} + \frac{1}{2} + \mathcal{O}(\lambda)$.
+
+For (2), the conditional probability that a non-zero pixel contains exactly $k=1$ photon is:
+\[
+  p_1(\lambda) = P(K = 1 \mid K \ge 1) = \frac{\lambda e^{-\lambda}}{1 - e^{-\lambda}}.
+\]
+Note that $p_1(\lambda)$ is strictly decreasing on $(0, \infty)$ with $\lim_{\lambda \to 0^+} p_1(\lambda) = 1$. Setting $p_1(\lambda^*) = \frac{1}{2}$ gives $2\lambda^* e^{-\lambda^*} = 1 - e^{-\lambda^*} \iff (2\lambda^* + 1) e^{-\lambda^*} = 1$, whose unique positive root is $\lambda^* \approx 1.25643$. For every $\lambda \in (0, 1.25643)$, $P(K = 1 \mid K \ge 1) > \frac{1}{2}$, so the median of $K \mid K \ge 1$ is identically $1$, and $\operatorname{median}(I \mid K \ge 1) / B = (1 / T_{\text{exp}}) / (\lambda / T_{\text{exp}}) = 1/\lambda$.
+\end{proof}

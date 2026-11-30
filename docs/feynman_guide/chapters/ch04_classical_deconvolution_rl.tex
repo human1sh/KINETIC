@@ -1,0 +1,129 @@
+\chapter{Classical Deconvolution: Bicubic vs.\ Richardson--Lucy}
+
+\section{The Story: Never Claim Your AI Works Until It Beats 1974 Physics}
+
+One of the most common sins in modern scientific machine learning is comparing a shiny neural network only against naive bicubic upsampling---or against nothing at all. Before trusting a single learned weight in KINETIC, we built two honest, flux-conserving classical baselines in \texttt{src/baselines.py}:
+\begin{enumerate}[leftmargin=1.5em]
+  \item \textbf{Flux-Conserving Bicubic Interpolation:} Smoothly stretches the $25\times 25$ LR grid to $100\times 100$ HR using cubic splines and rescales so total flux is preserved.
+  \item \textbf{Richardson--Lucy (RL) Deconvolution (15 iterations):} The legendary 1972/1974 Bayesian iterative algorithm (William Richardson \& Leon Lucy) derived specifically for Poisson photon-counting astronomy---famous for rescuing the early Hubble Space Telescope before COSTAR was installed!
+\end{enumerate}
+
+Let us understand \emph{why} Bicubic fails so badly on physical structure, and \emph{how} Richardson--Lucy works so intuitively that you can execute it by hand on a napkin.
+
+\section{Why Bicubic Interpolation Cannot Deconvolve}
+
+Bicubic interpolation is purely geometric: it fits smooth curves between neighboring pixels to fill in the $4\times$ finer grid. It knows \textbf{nothing} about the $4.2''$ Moffat PSF!
+\begin{itemize}[leftmargin=1.5em]
+  \item Look at our real 24-galaxy test results: Bicubic achieves a tiny $0.145\%$ Global Flux Error (simply because we rescale its sum), \emph{but} its Outskirt ($4''$--$16''$) Flux Error is a massive \textbf{22.879\%}, its peak intensity actually \emph{drops} to \textbf{0.79$\times$}, its half-light radius sharpening is \textbf{$-1.76\%$ (it made the galaxies blurrier!)}, and on the Synthetic Wald Protocol its $R_e$ structural error is \textbf{59.86\%}!
+\end{itemize}
+In short: Bicubic gives you a larger, smoother blur. It never puts a single scattered photon back where it belongs.
+
+\section{Richardson--Lucy Deconvolution Derived Intuitively}
+
+Suppose you have a current guess $X^{(t)}$ for the sharp sky image, and you know the telescope's exact PSF $H$ (and its flipped mirror image $H^{\top}$, which equals $H$ for a symmetric Moffat PSF). How should you improve your guess?
+
+\begin{plainbox}[In Plain English: The Iterative Ratio-Feedback Loop]
+Think of Richardson--Lucy as a polite, self-correcting sculptor:
+\begin{enumerate}[leftmargin=1.5em]
+  \item \textbf{Simulate the telescope:} Blur your current guess $X^{(t)}$ with the PSF to predict what the telescope \emph{should} have seen: $\hat{Y}^{(t)} = H \ast X^{(t)}$.
+  \item \textbf{Compare with reality (take the ratio):} Divide the real observation $Y$ by your simulated blur: $R^{(t)} = Y / \hat{Y}^{(t)}$.
+  \begin{itemize}[leftmargin=1.2em]
+    \item If $R^{(t)} > 1$ at some pixel, your guess is \textbf{too dim} there---you need to boost it!
+    \item If $R^{(t)} < 1$, your guess is \textbf{too bright} there---you need to trim it!
+    \item If $R^{(t)} = 1$ everywhere, you have matched the data perfectly---stop!
+  \end{itemize}
+  \item \textbf{Spread the correction back:} Convolve the ratio map $R^{(t)}$ with the flipped PSF $H^{\top}$ so every pixel gets credit for the blurred spots it contributed to, and multiply your guess by that correction:
+\end{enumerate}
+\[
+  X^{(t+1)} = X^{(t)} \odot \left[ H^{\top} \ast \left( \frac{Y}{H \ast X^{(t)} + \varepsilon} \right) \right].
+\]
+\end{plainbox}
+
+Notice two magical physical properties built automatically into that single equation:
+\begin{enumerate}[leftmargin=1.5em]
+  \item \textbf{Strict Non-Negativity:} If $Y \ge 0$, $H \ge 0$, and you start with $X^{(0)} > 0$, then every ratio and product is strictly positive---RL can \emph{never} create unphysical negative light!
+  \item \textbf{Automatic Flux Conservation:} Because $\sum H = 1$, away from image borders every RL iteration conserves total integrated flux $\sum X^{(t+1)} \approx \sum Y$! (In fact, RL is mathematically the exact Expectation-Maximization algorithm maximizing the \textbf{Poisson log-likelihood} of the observed photon counts!)
+\end{enumerate}
+
+\begin{toybox}[Work It Out By Hand: 1 Iteration of Richardson--Lucy on a 1D Toy Galaxy]
+Imagine a tiny 1D sky with 5 pixels, where a true pinpoint galaxy at the center has brightness $X_{\text{true}} = [0,\ 0,\ 100,\ 0,\ 0]$. Our 1D telescope blurs it with $H = [0.25,\ 0.50,\ 0.25]$ (symmetric, so $H^{\top} = H$), producing the observed blurry galaxy:
+\[
+  Y = [0,\ 25,\ 50,\ 25,\ 0] \qquad (\text{total flux} = 100).
+\]
+Start RL from the blurry observation itself: $X^{(0)} = Y = [0,\ 25,\ 50,\ 25,\ 0]$.
+\begin{enumerate}[leftmargin=1.5em]
+  \item \textbf{Step 1 --- Blur our guess ($\hat{Y}^{(0)} = H \ast X^{(0)}$):}
+  \begin{itemize}[leftmargin=1.2em]
+    \item Pixel 0: $0.50(0) + 0.25(25) = 6.25$
+    \item Pixel 1: $0.25(0) + 0.50(25) + 0.25(50) = 25.0$
+    \item Pixel 2 (center): $0.25(25) + 0.50(50) + 0.25(25) = \mathbf{37.5}$ (too dim! Real $Y[2] = 50$)
+    \item By symmetry: $\hat{Y}^{(0)} = [6.25,\ 25.0,\ 37.5,\ 25.0,\ 6.25]$.
+  \end{itemize}
+  \item \textbf{Step 2 --- Ratio ($R^{(0)} = Y / \hat{Y}^{(0)}$):}
+  \[
+    R^{(0)} = \left[\frac{0}{6.25},\ \frac{25}{25.0},\ \frac{50}{37.5},\ \frac{25}{25.0},\ \frac{0}{6.25}\right] = [0.00,\ 1.00,\ \mathbf{1.333},\ 1.00,\ 0.00].
+  \]
+  \item \textbf{Step 3 --- Back-project correction ($C^{(0)} = H^{\top} \ast R^{(0)}$):}
+  \begin{itemize}[leftmargin=1.2em]
+    \item Center pixel 2: $0.25(1.00) + 0.50(1.333) + 0.25(1.00) = \mathbf{1.167}$ (boost!)
+    \item Shoulder pixels 1 \& 3: $0.25(0.00) + 0.50(1.00) + 0.25(1.333) = \mathbf{0.833}$ (trim!)
+  \end{itemize}
+  \item \textbf{Step 4 --- Multiplicative update ($X^{(1)} = X^{(0)} \odot C^{(0)}$):}
+  \[
+    X^{(1)} = [0,\ 25 \times 0.833,\ 50 \times 1.167,\ 25 \times 0.833,\ 0] = [0,\ \mathbf{20.83},\ \mathbf{58.33},\ \mathbf{20.83},\ 0].
+  \]
+\end{enumerate}
+Look at what just happened in \emph{one single step}: the central peak jumped from $50 \rightarrow 58.33$, the blurred shoulders shrank from $25 \rightarrow 20.83$, and total flux stayed \textbf{exact $100.00$} ($20.83 + 58.33 + 20.83 = 100.0$)! Repeating this pulls the light steadily back to $[0, 0, 100, 0, 0]$.
+\end{toybox}
+
+\section{The Fatal Flaw of Pure RL: Poisson Noise Amplification (``Night-Sky Mothballs'')}
+
+If Richardson--Lucy is so clean and conserves flux so naturally, why didn't we stop at Chapter~4 and declare victory?
+
+Look closely at what happens when you run RL on a \textbf{noisy} short-exposure GALEX image (like our median $214.1\text{ s}$ exposures). Because RL has no idea what a real galaxy looks like, it treats every random 1-photon Poisson noise spike in the $4''$--$16''$ outer disk as if it were a tiny real star! With every iteration, RL dutifully sharpens that noise spike into a bright, spiky little dot surrounded by a dark moat---an artifact astronomers call \textbf{RL speckle} or \textbf{``mothballing.''}
+
+\begin{figure}[H]
+\centering
+\begin{tikzpicture}[scale=0.95]
+  \draw[->,thick] (0,0) -- (10.5,0) node[right]{\small RL Iterations $t$};
+  \draw[->,thick] (0,0) -- (0,3.8) node[above]{\small Reconstruction Error};
+
+  % U-shaped total error curve
+  \draw[PrimaryNavy,ultra thick,smooth] plot coordinates {(0.4,3.3) (1.5,1.8) (3.2,1.1) (5.0,1.25) (7.2,2.1) (9.5,3.4)};
+  % Blur error (decreasing)
+  \draw[ToyGreen,thick,dashed,smooth] plot coordinates {(0.4,3.2) (2.0,1.4) (4.5,0.65) (7.5,0.35) (9.8,0.25)};
+  % Noise amplification (increasing)
+  \draw[WarnAmber,thick,dotted,smooth] plot coordinates {(0.4,0.15) (2.5,0.35) (5.0,0.9) (7.5,1.9) (9.8,3.25)};
+
+  % Sweet spot marker
+  \draw[AccentTeal,thick,dashed] (3.4,0) -- (3.4,3.5);
+  \fill[AccentTeal] (3.4,1.08) circle (3pt);
+  \node[AccentTeal,font=\scriptsize\bfseries,align=center,above] at (3.4,3.5) {Semi-convergence\\sweet spot ($t \approx 12$--$15$)};
+
+  % Labels
+  \node[ToyGreen,font=\scriptsize\bfseries] at (8.5,0.55) {PSF Blur Error $\downarrow$};
+  \node[WarnAmber,font=\scriptsize\bfseries] at (8.3,2.9) {Poisson Noise Amplification $\uparrow$};
+  \node[PrimaryNavy,font=\scriptsize\bfseries] at (5.7,1.95) {Total Error (Pure RL)};
+\end{tikzpicture}
+\caption{The classic semi-convergence curve of Richardson--Lucy deconvolution. Stopping at $12$--$15$ iterations captures most of the PSF sharpening before Poisson noise amplification takes over. KINETIC uses 12 unrolled RL steps as Stage~1, then hands the result to a learned SDSS-guided U-Net to suppress speckle and refine outer-disk structure.}
+\label{fig:ch04_rl_semiconv}
+\end{figure}
+
+That semi-convergence curve explains our real 24-galaxy benchmark numbers completely:
+\begin{itemize}[leftmargin=1.5em]
+  \item \textbf{RL (15 iter)} crushes Bicubic (Wald GT PSNR jumps from $30.28 \rightarrow 35.56\text{ dB}$, Wald $R_e$ error drops from $59.86\% \rightarrow 5.57\%$).
+  \item \textbf{Yet pure RL still leaves $6.332\%$ Outskirt ($4''$--$16''$) Flux Error} and cannot use the sharp $1.3''$ SDSS $r$-band morphology to separate true spiral arms from Poisson noise spikes!
+\end{itemize}
+
+\begin{eobox}[Earth Observation Twin: Classical Pan-Sharpening (Brovey, IHS, Gram--Schmidt)]
+In remote sensing, classical non-AI pan-sharpening methods (Brovey transform, Intensity-Hue-Saturation, Gram--Schmidt) play the exact same role as Bicubic and Richardson--Lucy. They are fast, transparent, and hard to beat on simple metrics---which is why any serious EO AI paper must benchmark against them honestly. Just like pure RL amplifies Poisson noise and lacks cross-band regularization, classical pan-sharpening suffers from spectral distortion whenever a panchromatic edge (like a shadow or tin roof) does not exist in the thermal or SWIR band!
+\end{eobox}
+
+\begin{checkbox}[Test Yourself in 60 Seconds]
+\begin{enumerate}[leftmargin=1.5em]
+  \item Why can Richardson--Lucy deconvolution \emph{never} produce negative pixel values if initialized with a positive image?
+  \item In our 1D toy example ($Y = [0, 25, 50, 25, 0]$), why did the shoulder pixels ($25$) decrease to $20.83$ while the center pixel ($50$) increased to $58.33$?
+  \item What happens if you run 500 iterations of pure RL on a $214\text{ s}$ GALEX FUV galaxy instead of 15 iterations?
+\end{enumerate}
+\emph{(Check your answers in Appendix~B!)}
+\end{checkbox}

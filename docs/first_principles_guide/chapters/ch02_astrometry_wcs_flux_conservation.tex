@@ -1,0 +1,111 @@
+\chapter{Astrometry, Tangent-Plane WCS Projection, and Discrete Flux Conservation}
+\label{ch:wcs_astrometry}
+
+\section{The Multi-Sensor Grid Misalignment Problem}
+
+Raw GALEX FUV cutouts and SDSS $r$-band cutouts do not share a common pixel grid, orientation, or angular scale:
+\begin{itemize}[leftmargin=1.4em]
+  \item \textbf{Native GALEX FUV:} $\Delta\theta_{\text{FUV}} \approx 1.50''/\text{px}$ ($\approx 27\times 27$ pixels across a $40.4''$ cutout), arbitrary spacecraft roll angle relative to Celestial North.
+  \item \textbf{Native SDSS $r$-band:} $\Delta\theta_{\text{SDSS}} \approx 0.396''/\text{px}$ ($\approx 102\times 102$ pixels across a $40.4''$ cutout), aligned along great-circle drift-scan stripes.
+\end{itemize}
+To fuse these sensors inside a convolutional neural network and apply an exact integer-stride forward downsampling operator $D_s$ ($s=4$), both images must be reprojected onto a common celestial coordinate system without violating integrated photon conservation.
+
+\section{Gnomonic Tangent-Plane (TAN) Projection Equations}
+
+KINETIC constructs a standardized North-up, East-left \textbf{gnomonic tangent-plane (TAN)} World Coordinate System (WCS) centered on each galaxy's catalog right ascension and declination $(\alpha_0, \delta_0)$ via \texttt{build\_common\_target\_wcs} in \texttt{src/wcs\_aligner.py}.
+
+\begin{derivebox}[First-Principles Derivation: Gnomonic (TAN) Projection \& Jacobian]
+Project a point $(\alpha, \delta)$ on the unit celestial sphere $\mathbb{S}^2$ radially from the sphere's center onto the plane tangent to $\mathbb{S}^2$ at the tangent point $(\alpha_0, \delta_0)$. Let $\Delta\alpha = \alpha - \alpha_0$. The spherical cosine of the angular separation $\theta$ from the tangent point is:
+\begin{equation}
+  \cos\theta = \sin\delta_0 \sin\delta + \cos\delta_0 \cos\delta \cos\Delta\alpha.
+\end{equation}
+The standard tangent-plane coordinates $(\xi, \eta)$ (in radians, where $\xi$ points East and $\eta$ points North) are obtained by central projection:
+\begin{align}
+  \xi(\alpha, \delta) &= \frac{\cos\delta \sin\Delta\alpha}{\sin\delta_0 \sin\delta + \cos\delta_0 \cos\delta \cos\Delta\alpha} = \frac{\cos\delta \sin\Delta\alpha}{\cos\theta}, \label{eq:tan_xi} \\
+  \eta(\alpha, \delta) &= \frac{\cos\delta_0 \sin\delta - \sin\delta_0 \cos\delta \cos\Delta\alpha}{\sin\delta_0 \sin\delta + \cos\delta_0 \cos\delta \cos\Delta\alpha}. \label{eq:tan_eta}
+\end{align}
+To evaluate area distortion under the TAN projection, compute the differential solid angle $d\Omega = \cos\delta\, d\alpha\, d\delta$ relative to the tangent-plane area element $d\xi\, d\eta$. Using spherical symmetry around the tangent point ($\xi = \tan\theta \sin\phi$, $\eta = \tan\theta \cos\phi$), we have:
+\begin{equation}
+  d\xi\, d\eta = \tan\theta \sec^2\theta\, d\theta\, d\phi = \frac{\sin\theta\, d\theta\, d\phi}{\cos^3\theta} = \frac{d\Omega}{\cos^3\theta}.
+\end{equation}
+Therefore, the exact Jacobian determinant mapping sky solid angle to tangent-plane area is:
+\begin{equation}
+  \det J_{\text{TAN}}(\theta) = \left|\frac{\partial(\xi, \eta)}{\partial\Omega}\right| = \frac{1}{\cos^3\theta} = (1 + \xi^2 + \eta^2)^{3/2}.
+  \label{eq:tan_jacobian}
+\end{equation}
+\end{derivebox}
+
+\begin{workedbox}[Worked KINETIC Calculation: TAN Area Distortion Across a $39.60''$ Cutout]
+In KINETIC, the target HR grid is $100 \times 100$ pixels at $\Delta\theta_{\text{HR}} = 0.396''/\text{px}$, giving a total field of view of:
+\[
+  \text{FOV} = 100 \times 0.396'' = 39.60''.
+\]
+This fits strictly inside the native $40.4''$ cutouts with zero border padding. The maximum angular distance from the tangent point occurs at the cutout corner:
+\[
+  \theta_{\max} = \frac{\sqrt{2}}{2} \times 39.60'' = 28.00'' = 1.3575 \times 10^{-4}\text{ rad}.
+\]
+Substituting into Equation~\eqref{eq:tan_jacobian}, the fractional area distortion at the very corner of the cutout is:
+\[
+  \frac{1}{\cos^3\theta_{\max}} - 1 \approx \frac{3}{2}\theta_{\max}^2 = \frac{3}{2}(1.3575 \times 10^{-4})^2 \approx 2.76 \times 10^{-8}.
+\]
+Thus, across our $39.60''$ galaxy cutouts, the TAN plane is Euclidean to better than $3$ parts in $10^8$, making spatially invariant 2D PSF convolution on the pixel grid mathematically exact.
+\end{workedbox}
+
+The affine mapping from 1-indexed FITS pixel coordinates $(p_x, p_y)$ to tangent-plane degrees $(\xi^\circ, \eta^\circ)$ in \texttt{build\_common\_target\_wcs} is:
+\begin{equation}
+  \begin{bmatrix} \xi^\circ \\ \eta^\circ \end{bmatrix}
+  = \begin{bmatrix} -\Delta\theta^\circ & 0 \\ 0 & +\Delta\theta^\circ \end{bmatrix}
+  \begin{bmatrix} p_x - \text{CRPIX}_1 \\ p_y - \text{CRPIX}_2 \end{bmatrix},
+  \qquad \text{CRPIX}_1 = \text{CRPIX}_2 = \frac{N + 1}{2},
+\end{equation}
+where the negative sign on $\text{CDELT}_1 = -\Delta\theta / 3600$ enforces the astronomical convention that Right Ascension increases to the \emph{left} (East-left, North-up).
+
+\subsection{Exact Integer Grid Coupling Between HR and LR WCS}
+
+A crucial engineering detail in \texttt{src/wcs\_aligner.py} is the construction of the paired coarse grid (\texttt{fuv\_lr\_obs}). Rather than reprojecting GALEX to $1.50''/\text{px}$ (which yields a non-integer ratio $1.50 / 0.396 = 3.7879$), we define the coarse target WCS with exact $s=4$ integer coupling:
+\begin{align}
+  N_{\text{HR}} &= 100, \qquad \Delta\theta_{\text{HR}} = 0.396''/\text{px} \quad \Longrightarrow \quad \text{FOV} = 39.60'', \\
+  N_{\text{LR}} &= \frac{N_{\text{HR}}}{4} = 25, \qquad \Delta\theta_{\text{LR}} = 4 \times 0.396'' = 1.584''/\text{px} \quad \Longrightarrow \quad \text{FOV} = 39.60''.
+\end{align}
+Because both grids share the exact same tangent center $(\alpha_0, \delta_0)$ and identical physical extent $39.60''$, every coarse pixel $(u,v) \in \{0,\dots,24\}^2$ is the exact geometric union of the $4 \times 4$ HR pixel block $\{4u,\dots,4u+3\} \times \{4v,\dots,4v+3\}$ with zero sub-pixel phase shift! This exact grid commensurability guarantees that our differentiable sum-pooling operator $D_4$ in Chapter~\ref{ch:psf_forward} aligns identically with the astrometric projection.
+
+\section{Surface-Brightness Interpolation vs.\ Integrated Flux Conservation}
+
+A classic subtle bug in astronomical and remote sensing resampling arises from confusing \textbf{surface brightness} (intensive quantity, units $\text{flux}/\text{arcsec}^2$) with \textbf{pixel flux} (extensive quantity, units $\text{flux}/\text{px}$).
+
+Suppose a native sensor image $I_{\text{nat}}$ with pixel area $\Omega_{\text{nat}} = (\Delta\theta_{\text{nat}})^2$ is reprojected onto a finer target grid with pixel area $\Omega_{\text{tgt}} = (\Delta\theta_{\text{tgt}})^2$ using bilinear interpolation (\texttt{reproject\_interp}). Interpolation preserves the \emph{pointwise intensity value} (surface brightness):
+\begin{equation}
+  I_{\text{interp}}(p_{\text{tgt}}) \approx I_{\text{nat}}\bigl(T^{-1}(p_{\text{tgt}})\bigr).
+\end{equation}
+Because there are $R = \Omega_{\text{nat}} / \Omega_{\text{tgt}} = (\Delta\theta_{\text{nat}} / \Delta\theta_{\text{tgt}})^2$ target pixels per native pixel, the raw discrete sum of the interpolated image is inflated by the area ratio $R$:
+\begin{equation}
+  \sum_{i,j} I_{\text{interp}}[i,j] \approx \left(\frac{\Delta\theta_{\text{nat}}}{\Delta\theta_{\text{tgt}}}\right)^2 \sum_{u,v} I_{\text{nat}}[u,v].
+\end{equation}
+For GALEX ($1.50''/\text{px}$) reprojected onto the SDSS HR grid ($0.396''/\text{px}$), $R = (1.50 / 0.396)^2 \approx 14.35$. Without flux rescaling, the integrated galaxy flux on the HR grid would be $14.35\times$ larger than the true native photon rate!
+
+\section{Valid-Footprint Flux-Conserving Rescaling}
+
+To enforce exact discrete conservation of integrated photon count rate across both the HR initialization (\texttt{fuv\_hr\_init}) and the LR observation (\texttt{fuv\_lr\_obs}), KINETIC computes the native total sky-subtracted flux:
+\begin{equation}
+  F_{\text{nat}} = \sum_{(u,v) \in \Omega_{\text{nat}}} I_{\text{nat, sub}}[u,v]
+\end{equation}
+and rescales the reprojected array $I_{\text{rep}}$ using the binary valid-footprint mask $M_{\text{fp}}[i,j] = \mathbb{I}(\text{footprint}[i,j] > 0.5)$ returned by \texttt{reproject}:
+\begin{equation}
+  I_{\text{cons}}[i,j] = I_{\text{rep}}[i,j] \cdot \frac{F_{\text{nat}}}{\sum_{(p,q):\, M_{\text{fp}}[p,q] = 1} I_{\text{rep}}[p,q]}.
+  \label{eq:flux_rescale}
+\end{equation}
+
+\begin{pitfallbox}[Why Restricting the Sum to the Valid Footprint Mask Matters (BUG-2 Fix)]
+If the target WCS extends even slightly outside the native FITS sensor boundary, \texttt{reproject} fills out-of-footprint pixels with \texttt{NaN} (later replaced by $0.0$). If one sums over all pixels indiscriminately when some in-footprint border pixels are negative (due to Poisson sky noise), or if a partial footprint overlaps only a fraction of the native cutout, masking strictly to \texttt{footprint > 0.5} (and guarding against $|F_{\text{aligned}}| < 10^{-12}$) ensures that only physically sampled sky pixels participate in the radiometric normalization. Furthermore, sizing the target cutout to $100\times 100$ ($39.60''$) inside the native $40.4''$ cutouts ensures $\text{footprint} = 1.0$ across $100\%$ of target pixels!
+\end{pitfallbox}
+
+\section{Earth Observation Equivalence: UTM / RPC Orthorectification}
+
+\begin{astrobox}[Astronomical TAN WCS $\leftrightarrow$ Earth Observation Orthorectification]
+The astrometric alignment pipeline in \texttt{src/wcs\_aligner.py} is the direct celestial counterpart of multi-sensor EO orthorectification:
+\begin{itemize}[leftmargin=1.4em]
+  \item \textbf{Celestial ICRS $(\alpha,\delta) \to \text{TAN}$ $(\xi,\eta)$} mirrors \textbf{Geodetic WGS84 $(\phi,\lambda,h) \to \text{UTM}$ $(E,N)$} (Transverse Mercator conformal projection) via Rational Polynomial Coefficients (RPCs) and a Digital Elevation Model (DEM).
+  \item \textbf{Integer Grid Commensurability ($0.396'' \leftrightarrow 1.584''$, $s=4$)} mirrors aligning \textbf{Sentinel-2 $10\text{ m}$} with \textbf{Sentinel-2 $20\text{ m}$ ($s=2$)} or \textbf{Landsat-8 $30\text{ m}$ ($s=3$)} onto snapped UTM grid origins so every coarse pixel is an exact integer block of fine pixels.
+  \item \textbf{Extensive Flux vs.\ Intensive Surface Brightness} mirrors \textbf{Radiant Flux ($\text{W}$)} vs.\ \textbf{Spectral Radiance ($\text{W}\,\text{m}^{-2}\,\text{sr}^{-1}\,\mu\text{m}^{-1}$)}: intensive radiance is preserved by area-weighted averaging, whereas extensive power/flux is preserved by area-weighted summation.
+\end{itemize}
+\end{astrobox}

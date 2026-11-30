@@ -1,0 +1,187 @@
+\documentclass[12pt,a4paper,oneside]{report}
+
+\usepackage[top=1.0in,bottom=1.0in,left=1.05in,right=1.05in]{geometry}
+\usepackage[utf8]{inputenc}
+\usepackage[T1]{fontenc}
+\usepackage{lmodern}
+\usepackage{microtype}
+\usepackage{amsmath,amssymb,mathtools}
+\usepackage{bm}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{tabularx}
+\usepackage{array}
+\usepackage{longtable}
+\usepackage{float}
+\usepackage{caption}
+\usepackage{subcaption}
+\usepackage[dvipsnames,svgnames]{xcolor}
+\usepackage[most]{tcolorbox}
+\usepackage{tikz}
+\usetikzlibrary{arrows.meta,positioning,shapes.geometric,calc,patterns}
+\usepackage{fancyhdr}
+\usepackage{titlesec}
+\usepackage{enumitem}
+\usepackage{listings}
+\usepackage{hyperref}
+
+\definecolor{PrimaryNavy}{HTML}{1D3557}
+\definecolor{AccentTeal}{HTML}{0077B6}
+\definecolor{AstroPurple}{HTML}{5B2C83}
+\definecolor{EOCyan}{HTML}{0E7490}
+\definecolor{ToyGreen}{HTML}{1B6B4A}
+\definecolor{WarnAmber}{HTML}{B45309}
+\definecolor{SoftBg}{HTML}{F4F7FA}
+\definecolor{AstroBg}{HTML}{F7F2FC}
+\definecolor{EOBg}{HTML}{ECFEFF}
+\definecolor{ToyBg}{HTML}{EFF9F4}
+\definecolor{PitfallBg}{HTML}{FFF8EC}
+\definecolor{CheckBg}{HTML}{F0F4FF}
+
+\hypersetup{
+  colorlinks=true,
+  linkcolor=PrimaryNavy,
+  urlcolor=AccentTeal,
+  pdftitle={KINETIC from Zero: A Feynman-Style Guide to Physics-Unrolled Deconvolution, Radiometric Conservation & Cross-Sensor Super-Resolution},
+  pdfauthor={Himanshu Abhay Bhisikar}
+}
+
+\pagestyle{fancy}
+\setlength{\headheight}{14.5pt}
+\fancyhf{}
+\fancyhead[L]{\small\textcolor{PrimaryNavy}{\nouppercase{\leftmark}}}
+\fancyhead[R]{\small\textcolor{Gray}{KINETIC from Zero (Feynman Edition)}}
+\fancyfoot[C]{\small\thepage}
+\renewcommand{\headrulewidth}{0.4pt}
+\renewcommand{\footrulewidth}{0.0pt}
+
+\titleformat{\chapter}[display]
+  {\normalfont\bfseries\color{PrimaryNavy}}
+  {\filleft\Large\textsc{Chapter \thechapter}}
+  {0.6ex}
+  {\titlerule[1.2pt]\vspace{1ex}\Huge}
+  [\vspace{1ex}\titlerule]
+
+\titleformat{\section}{\normalfont\Large\bfseries\color{PrimaryNavy}}{\thesection}{0.8em}{}
+\titleformat{\subsection}{\normalfont\large\bfseries\color{AccentTeal}}{\thesubsection}{0.8em}{}
+
+\tcbset{
+  boxrule=0.8pt,
+  arc=4pt,
+  left=10pt,right=10pt,top=7pt,bottom=7pt,
+  fonttitle=\bfseries
+}
+
+\newtcolorbox{plainbox}[1][In Plain English]{
+  colback=SoftBg,
+  colframe=PrimaryNavy,
+  coltitle=white,
+  title={#1}
+}
+
+\newtcolorbox{eobox}[1][Earth Observation Twin]{
+  colback=EOBg,
+  colframe=EOCyan,
+  coltitle=white,
+  title={#1}
+}
+
+\newtcolorbox{astrobox}[1][Astrophysics Link]{
+  colback=AstroBg,
+  colframe=AstroPurple,
+  coltitle=white,
+  title={#1}
+}
+
+\newtcolorbox{toybox}[1][Work It Out By Hand]{
+  colback=ToyBg,
+  colframe=ToyGreen,
+  coltitle=white,
+  title={#1}
+}
+
+\newtcolorbox{pitfallbox}[1][Watch Out! Real Mistake We Caught]{
+  colback=PitfallBg,
+  colframe=WarnAmber,
+  coltitle=white,
+  title={#1}
+}
+
+\newtcolorbox{checkbox}[1][Test Yourself in 60 Seconds]{
+  colback=CheckBg,
+  colframe=AccentTeal,
+  coltitle=white,
+  title={#1}
+}
+
+\lstset{
+  basicstyle=\ttfamily\small,
+  backgroundcolor=\color{SoftBg},
+  frame=single,
+  rulecolor=\color{PrimaryNavy!30},
+  breaklines=true,
+  keywordstyle=\color{PrimaryNavy}\bfseries,
+  commentstyle=\color{Gray}\itshape,
+  stringstyle=\color{AccentTeal}
+}
+
+\setlength{\parskip}{0.55em}
+\setlength{\parindent}{0pt}
+\linespread{1.12}
+
+\begin{document}
+
+% ==================== TITLE PAGE ====================
+\begin{titlepage}
+  \centering
+  \vspace*{0.8cm}
+  {\large\textsc{\textcolor{AccentTeal}{Zero Deep Learning Assumed $\cdot$ Zero Inverse-Problems Jargon Assumed}}}\\[0.65cm]
+  \rule{\textwidth}{1.8pt}\\[0.5cm]
+  {\Huge\bfseries\textcolor{PrimaryNavy}{KINETIC from Zero}}\\[0.35cm]
+  {\Large\bfseries\textcolor{PrimaryNavy}{A Feynman-Style, Intuition-First Guide to Physics-Unrolled\\Cross-Sensor Super-Resolution \& Radiometric PSF Deconvolution}}\\[0.5cm]
+  \rule{\textwidth}{1.8pt}\\[1.0cm]
+
+  {\large
+  \textit{Every idea built chronologically from photon-counting physics, tiny by-hand\\
+  number grids, real failure audits (\texttt{gal\_007}, \texttt{gal\_189}, \texttt{gal\_111}),\\
+  visual diagrams, and the bridge between GALEX/SDSS astrophysics\\
+  and Earth Observation pan-sharpening (\texttt{VISTAR}, \texttt{GEOSAR}, \texttt{LUMEN}).}}\\[1.1cm]
+
+  \begin{tcolorbox}[colback=SoftBg,colframe=PrimaryNavy,width=0.92\textwidth]
+    \centering
+    \textbf{How Every Chapter Works:}\\
+    \smallskip
+    1. \textbf{The Physical Story} (what broke or puzzled us) $\longrightarrow$
+    2. \textbf{Astrophysics Link \& EO Twin} $\longrightarrow$\\
+    3. \textbf{Work It Out By Hand} (tiny grids!) $\longrightarrow$
+    4. \textbf{Diagram \& Real KINETIC Figure} $\longrightarrow$\\
+    5. \textbf{Clean Formula} + \textbf{60-Second Self-Check}
+  \end{tcolorbox}
+
+  \vfill
+  {\Large\textbf{Himanshu Abhay Bhisikar}}\\[0.25cm]
+  {\normalsize IISER Pune BS--MS $\cdot$ DST-SERB Project Associate--I (IIA Bengaluru)}\\[0.2cm]
+  {\normalsize Companion Study Book to \href{https://github.com/human1sh/KINETIC}{\texttt{github.com/human1sh/KINETIC}}}\\[0.45cm]
+  {\small\textcolor{Gray}{Feynman Edition $\cdot$ Version 1.0 (193-Galaxy Catalog)}}
+\end{titlepage}
+
+\tableofcontents
+\clearpage
+
+\input{chapters/ch00_how_to_read_and_glossary}
+\input{chapters/ch01_photons_detectors_poisson}
+\input{chapters/ch02_wcs_reprojection_flux}
+\input{chapters/ch03_psf_blur_inverse_problems}
+\input{chapters/ch04_classical_deconvolution_rl}
+\input{chapters/ch05_splits_augmentation_leakage}
+\input{chapters/ch06_luptitudes_and_unet}
+\input{chapters/ch07_physics_unrolling_and_flux_layer}
+\input{chapters/ch08_physics_losses_and_structure}
+\input{chapters/ch09_photometry_wald_evaluation}
+\input{chapters/ch10_onnx_quantization_edge}
+
+\appendix
+\input{chapters/appA_symbol_translator}
+\input{chapters/appB_answer_key}
+
+\end{document}

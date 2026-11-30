@@ -1,0 +1,73 @@
+\chapter{Complete Worked Answer Key (60-Second Self-Checks)}
+
+Here are complete, step-by-step worked answers to every \emph{Test Yourself in 60 Seconds} box across Chapters~1--10.
+
+\section*{Chapter 1: Photons, Detectors \& Poisson Statistics}
+\begin{enumerate}[leftmargin=1.5em]
+  \item \textbf{Fraction of exact-zero sky pixels for $\mu = 0.05$:} Using the Poisson formula $P(K=0) = e^{-\mu}$, we get $e^{-0.05} \approx \mathbf{0.951}$ (about \textbf{95.1\%} of all sky pixels record exact zero photons!).
+  \item \textbf{Why sigma-clipped mean instead of plain unclipped mean?} A foreground star, cosmic ray, or neighboring companion galaxy sitting near the $40''$ cutout border would pull the plain mean artificially high. Iterative $3\sigma$ clipping removes bright outlier stars first, and then taking the mean of the remaining sky pixels (keeping all exact zeros!) gives an unbiased estimate of the true Poisson sky rate $\mu$.
+  \item \textbf{Why is sigma-clipped median safe on SDSS $r$-band?} Because SDSS uses a ground-based CCD with continuous atmospheric sky glow and electronic readout noise, its background follows a smooth, symmetric Gaussian-like distribution centered well above zero---so the median equals the mean and almost zero pixels are exact $0.0$.
+\end{enumerate}
+
+\section*{Chapter 2: Sky Coordinates, TAN WCS \& Flux Conservation}
+\begin{enumerate}[leftmargin=1.5em]
+  \item \textbf{Why $1.584''/\text{px}$ instead of $1.500''/\text{px}$?} Because $1.584 / 0.396 = \mathbf{4.0000}$ is an exact integer! Every $1$ LR pixel maps to an exact $4\times 4$ block of $16$ HR pixels, allowing exact, artifact-free flux-conserving $4\times 4$ sum-pooling in the forward operator.
+  \item \textbf{Sum after upsampling $25\times 25 \rightarrow 100\times 100$ without area scaling:} Each LR pixel is split into $4\times 4 = 16$ HR pixels of the same value, so the total sum inflates by $16\times$: $16 \times 0.80 = \mathbf{12.80\text{ cps}}$! Dividing by $16$ (and applying valid-footprint rescaling) restores exact $0.80\text{ cps}$.
+  \item \textbf{What does raw bilinear interpolation preserve?} It preserves \textbf{surface brightness (intensity per unit sky area)}---NOT total flux per pixel! Whenever pixel area changes by $1/s^2$, you must multiply by $1/s^2$ to conserve total flux.
+\end{enumerate}
+
+\section*{Chapter 3: PSF Blur, Moffat Wings \& Inverse Problems}
+\begin{enumerate}[leftmargin=1.5em]
+  \item \textbf{Why $31\times 31$ instead of $7\times 7$?} On the $0.396''/\text{px}$ grid, a $7\times 7$ box is only $2.77''$ wide---smaller than even the $4.2''$ FWHM core! A $31\times 31$ kernel spans $12.28''$ ($\approx 2.9\times\text{FWHM}$), capturing the heavy $\beta=2.5$ Moffat power-law wings without truncating them.
+  \item \textbf{Why multiply \texttt{avg\_pool2d} by $16$ ($s^2$)?} \texttt{avg\_pool2d} computes the \emph{mean} of each $4\times 4$ block (dividing the sum by $16$). Multiplying by $16$ turns it into an exact \textbf{sum-pool}, so the coarse LR pixel holds the total combined CPS flux of all $16$ HR pixels inside its footprint.
+  \item \textbf{What happens when $\widehat{H}(k) = 0$?} Dividing $\widehat{Y}(k)/\widehat{H}(k)$ divides noise by zero ($\infty$), exploding the reconstruction into violent high-frequency checkerboard static!
+\end{enumerate}
+
+\section*{Chapter 4: Classical Deconvolution (Bicubic vs.\ Richardson--Lucy)}
+\begin{enumerate}[leftmargin=1.5em]
+  \item \textbf{Why can RL never go negative?} Every factor in $X^{(t+1)} = X^{(t)} \odot [H^{\top} \ast (Y / (H \ast X^{(t)} + \varepsilon))]$ is strictly non-negative ($X^{(0)} > 0$, $Y \ge 0$, $H \ge 0$), and products, ratios, and sums of non-negative numbers can never become negative.
+  \item \textbf{Why did shoulders shrink while center grew?} Because blurring $X^{(0)}$ made the center too dim ($37.5 < 50 \Rightarrow \text{ratio } 1.333 > 1$) while the outer empty pixels had ratio $0.00$. Convolving that ratio back gave the center a boost ($1.167 > 1$) and the shoulders a trim ($0.833 < 1$), pulling scattered light inward.
+  \item \textbf{What happens after 500 RL iterations on a $214\text{ s}$ galaxy?} Classic semi-convergence breakdown: RL overfits random 1-photon Poisson noise spikes, shattering the smooth outer disk into spiky bright dots surrounded by dark rings (``mothballing'').
+\end{enumerate}
+
+\section*{Chapter 5: Splits, $D_4$ Symmetries \& Unit Tests}
+\begin{enumerate}[leftmargin=1.5em]
+  \item \textbf{Why is $37^\circ$ harmful while $90^\circ$ is exact?} A $37^\circ$ rotation requires sub-pixel bilinear/bicubic interpolation, which introduces extra artificial blur and breaks the exact $4.2''$ Moffat PSF forward model. A $90^\circ$ rotation ($D_4$) purely permutes pixels with zero interpolation and exact flux conservation.
+  \item \textbf{Why stratify by \texttt{log\_mass}?} Galaxy brightness, size, and merger morphology correlate strongly with stellar mass. Stratification guarantees that Train ($145$), Val ($24$), and Test ($24$) all share the exact same distribution of faint compact dwarfs and bright massive spirals.
+  \item \textbf{How does an untrained \texttt{KineticNet} already conserve flux to $10^{-4}$?} Because Stage~3 (the differentiable flux-conservation layer) explicitly divides by $\sum \tilde{X}$ and multiplies by $\sum X_{\text{pos}}$ at the very end of \texttt{forward()}---an exact architectural invariant independent of learned weights!
+\end{enumerate}
+
+\section*{Chapter 6: Luptitudes ($\operatorname{asinh}$) \& Dual-Branch SPADE U-Net}
+\begin{enumerate}[leftmargin=1.5em]
+  \item \textbf{Why is $\operatorname{asinh}(x/s)$ superior to $\ln(x)$?} $\ln(x) \rightarrow -\infty$ as $x \rightarrow 0$, crashing on zero-photon sky pixels, whereas $\operatorname{asinh}(x/s) \approx x/s$ is smooth, finite, and linear near $x=0$ while compressing bright cores logarithmically.
+  \item \textbf{Why zero-initialize \texttt{out\_conv}?} Setting \texttt{out\_conv} weights and bias to zero forces $\Delta u = 0$ at initialization, so \texttt{KineticNet} starts training at the exact 12-step Richardson--Lucy physics solution rather than random noise!
+  \item \textbf{Why \texttt{GroupNorm} instead of \texttt{BatchNorm}?} With scientific batch sizes of $8$ full galaxies, BatchNorm batch statistics are noisy and shift between training and inference; GroupNorm normalizes channel groups independently per galaxy, making it completely batch-size invariant.
+\end{enumerate}
+
+\section*{Chapter 7: Physics Unrolling \& Differentiable Flux Layer}
+\begin{enumerate}[leftmargin=1.5em]
+  \item \textbf{Why did v4/v5 jump from $31.77 \rightarrow 35.45\text{ dB}$?} Because Stage~1 hands the U-Net an exact 12-step Moffat RL deconvolution for free, so the 1.1M-parameter network no longer wastes its limited 145-galaxy training set trying to re-learn $31\times 31$ PSF inversion from scratch.
+  \item \textbf{Why wrap Stage~1 in \texttt{with torch.no\_grad():}?} The $31\times 31$ Moffat PSF kernel is fixed known physics with zero learnable parameters. Skipping autograd through the 12 RL iterations saves massive GPU/CPU memory and compute while keeping the exact same forward math.
+  \item \textbf{Does Stage~3 automatically conserve outer-disk ($4''$--$16''$) flux?} No! Stage~3 only guarantees \emph{global} total flux conservation. A model could still steal flux from the $4''$--$16''$ outer disk and put it in the $<4''$ core---which is why Chapter~8 adds an explicit $1.5\times$ weighted $4''$--$16''$ annulus flux loss!
+\end{enumerate}
+
+\section*{Chapter 8: Physics-Informed Losses}
+\begin{enumerate}[leftmargin=1.5em]
+  \item \textbf{Why normalize residuals by $M = \max(Y_{\text{LR}}^{\text{obs}})$?} Because galaxies in our 193-galaxy catalog vary by orders of magnitude in brightness; normalizing each galaxy by its own peak ensures faint galaxies get equal gradient voice during training.
+  \item \textbf{What happened in v1 when $\lambda_{\text{flux}} = 0.0$?} Global flux drifted by $23\%$--$43\%$, outer disks collapsed, and $\Delta R_e$ went to $-58\%$ to $-69\%$ as the network eroded faint outer-disk UV light.
+  \item \textbf{Why call \texttt{dy\_guide.detach()}?} Because \texttt{sdr\_hr\_norm} is a fixed input image, not a learnable parameter; detaching it explicitly ensures clean, unnecessary-graph-free weighting in PyTorch autograd.
+\end{enumerate}
+
+\section*{Chapter 9: Photometry, Wald Protocol \& Ablations}
+\begin{enumerate}[leftmargin=1.5em]
+  \item \textbf{Why is Bicubic's $\Delta R_e$ negative ($-1.76\%$)?} Because bicubic interpolation smooths the galaxy slightly further, making $R_e^{\text{pred}} > R_e^{\text{init}}$ (wider/blurrier), whereas KINETIC pulls PSF-scattered light back inward ($R_e^{\text{pred}} < R_e^{\text{init}}$, giving $+28.56\%$ positive sharpening).
+  \item \textbf{Why run the No-Guide ablation?} To prove quantitatively that the $1.3''$ SDSS $r$-band guide is genuinely helping (and not just along for the ride!). Indeed, SDSS guidance improved Global FE ($0.399\% \rightarrow 0.392\%$), Outskirt FE ($4.098\% \rightarrow 3.770\%$), Real Fwd PSNR ($25.63 \rightarrow 25.65\text{ dB}$), and Wald $R_e$ error ($4.13\% \rightarrow 3.82\%$).
+  \item \textbf{Why keep \texttt{gal\_189} and \texttt{gal\_111}?} They are real, optically bright but UV-quenched galaxies that serve as honest anti-hallucination stress tests---proving KINETIC does not invent fake UV star formation from bright optical bulges.
+\end{enumerate}
+
+\section*{Chapter 10: ONNX Export, Quantization \& Edge Guardrails}
+\begin{enumerate}[leftmargin=1.5em]
+  \item \textbf{Why replace \texttt{asinh} with $\ln(x + \sqrt{x^2 + 1})$?} Because elementary \texttt{Log}, \texttt{Sqrt}, and \texttt{Exp} operators are universally supported across all ONNX runtimes and INT8 quantizers, guaranteeing exact opset-18 export ($1.16\times 10^{-7}$ max diff vs.\ PyTorch).
+  \item \textbf{Why did INT8 Flux Drift stay at $0.0002\%$?} Because Stage~3's differentiable flux-conservation renormalization sits at the very end of the graph in FP32, mathematically snapping total integrated flux right back to the observed input flux even after Stage~2 weights are quantized to 8 bits!
+  \item \textbf{When to pick FP32 vs.\ INT8 ONNX?} Pick \textbf{ORT FP32} ($5.00\text{ MB}$, $60.99\text{ ms}$, $16.40\text{ FPS}$) for fastest desktop/server CPU throughput; pick \textbf{ORT INT8} ($1.53\text{ MB}$, $3.27\times$ smaller, $0.0002\%$ flux drift) when deploying to storage- or downlink-constrained edge/satellite payloads!
+\end{enumerate}

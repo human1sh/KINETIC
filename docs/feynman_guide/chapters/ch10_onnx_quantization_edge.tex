@@ -1,0 +1,84 @@
+\chapter{ONNX Export, INT8 Quantization \& Radiometric Edge Guardrails}
+
+\section{The Story: Getting Out of PyTorch Without Breaking Physics}
+
+Training a scientific neural network in PyTorch is wonderful for research, \emph{but} production observatories, archival survey pipelines, and onboard Earth Observation edge computers do not want to drag a 2.5~GB PyTorch installation onto every CPU node or satellite payload.
+
+To make KINETIC truly deployment-ready, \texttt{src/export\_onnx.py} exports our trained \texttt{KineticNet} into **ONNX (Open Neural Network Exchange, opset 18)** so it runs standalone inside lightweight C++ **ONNX Runtime (ORT)** in both **FP32** and compressed **INT8** precision---and audits every single exported model on all 24 held-out test galaxies!
+
+\section{The Elementary Identity Trick: Exporting $\operatorname{asinh}$ and $\sinh$ Universally}
+
+Here is a real-world engineering snag you hit the moment you export astronomical Luptitudes to ONNX: many edge runtimes and INT8 quantizers lack native hardware kernels for hyperbolic operators like \texttt{Asinh} and \texttt{Sinh} (or throw opset-compatibility warnings!).
+
+Instead of dropping Luptitudes, we used two exact, textbook mathematical identities right inside \texttt{src/model.py} (lines 144 and 171):
+\[
+  \operatorname{asinh}(x) \equiv \ln\!\left(x + \sqrt{x^2 + 1}\right), \qquad \sinh(u) \equiv \frac{e^{u} - e^{-u}}{2}.
+\]
+Every CPU, GPU, NPU, and ONNX runtime on Earth supports \texttt{Log}, \texttt{Sqrt}, \texttt{Exp}, \texttt{Mul}, and \texttt{Add}! The result: an ultra-clean \textbf{opset-18 ONNX graph} whose maximum absolute numerical difference vs.\ PyTorch FP32 is an astonishing \textbf{$1.16 \times 10^{-7}$} (single-precision floating-point machine epsilon!) and \textbf{$0.0000\%$ flux drift}!
+
+\section{FP32 vs.\ INT8 Quantization: Why Size Shrinks $3.27\times$ While CPU Latency Trade-Offs Matter}
+
+In FP32, every neural network weight is stored as a 32-bit floating-point number (4 bytes). **Dynamic INT8 Quantization** compresses linear/convolutional weights into 8-bit integers (1 byte) plus a tiny per-tensor scale factor $s_q$:
+\[
+  w_{\text{int8}} = \operatorname{round}\!\left(\operatorname{clip}\!\left(\frac{w}{s_q},\ -128,\ 127\right)\right), \qquad \hat{w} \approx s_q \cdot w_{\text{int8}}.
+\]
+
+\begin{toybox}[Work It Out By Hand: Quantizing 4 Weights to INT8]
+Suppose a tiny convolution filter has 4 FP32 weights:
+\[
+  w = [-0.64,\ 0.00,\ +0.32,\ +1.27].
+\]
+Set the symmetric INT8 scale factor $s_q = \max(|w|) / 127 = 1.27 / 127 = \mathbf{0.01}$.
+\begin{enumerate}[leftmargin=1.5em]
+  \item \textbf{Quantize to 8-bit integers:} $w_{\text{int8}} = \operatorname{round}(w / 0.01) = [\mathbf{-64},\ \mathbf{0},\ \mathbf{+32},\ \mathbf{+127}]$.
+  \item \textbf{Storage saved:} 4 FP32 numbers take $4 \times 4 = 16\text{ bytes}$; 4 INT8 numbers take $4 \times 1 = 4\text{ bytes}$ (nearly $4\times$ smaller!).
+  \item \textbf{Dequantize during math:} $\hat{w} = 0.01 \times [-64, 0, 32, 127] = [-0.64, 0.00, +0.32, +1.27]$---here with zero error, and in general with tiny rounding noise $\le 0.5\,s_q$!
+\end{enumerate}
+\end{toybox}
+
+\section{Apples-to-Apples CPU Benchmark \& The Radiometric Drift Guardrail}
+
+We benchmarked PyTorch FP32, ONNX Runtime FP32, and ONNX Runtime INT8 on identical full-galaxy $100\times 100$ inputs (10 warmup + 60 timed CPU runs) and audited radiometric fidelity across all \textbf{24 unseen test galaxies} against an explicit **Radiometric Drift Guardrail** ($\text{max\_flux\_drift} \le 0.5\%$, $|\text{PSNR\_drift}| \le 0.5\text{ dB}$):
+
+\begin{table}[H]
+\centering
+\footnotesize
+\renewcommand{\arraystretch}{1.25}
+\begin{tabular}{@{}lccccccccc@{}}
+\toprule
+\textbf{Runtime} & \textbf{Size} & \textbf{Mean} & \textbf{p95} & \textbf{FPS} & \textbf{Max Diff} & \textbf{Global FE} & \textbf{Flux Drift} & \textbf{PSNR} & \textbf{Guardrail} \\
+\midrule
+PyTorch FP32 & 4.94 MB & 61.15 ms & 87.77 ms & 16.35 & baseline & 0.392\% & baseline & 25.65 dB & baseline \\
+\textbf{ORT FP32} & 5.00 MB & \textbf{60.99 ms} & \textbf{86.47 ms} & \textbf{16.40} & $1.16\times 10^{-7}$ & \textbf{0.392\%} & \textbf{0.0000\%} & \textbf{25.65 dB} & \textbf{ACCEPTED} \\
+\textbf{ORT INT8} & \textbf{1.53 MB} & 116.65 ms & 142.70 ms & 8.57 & $1.65\times 10^{-4}$ & \textbf{0.392\%} & \textbf{0.0002\%} & \textbf{25.66 dB} & \textbf{ACCEPTED} \\
+\bottomrule
+\end{tabular}
+\caption{Apples-to-apples CPU inference benchmark ($100\times 100$ full galaxy) and 24-galaxy radiometric drift audit. Both ORT FP32 and ORT INT8 pass the strict radiometric guardrail.}
+\label{tab:ch10_onnx}
+\end{table}
+
+\begin{pitfallbox}[Watch Out! Why Was ORT INT8 Slower Than FP32 on This Laptop CPU?]
+Look honestly at Table~\ref{tab:ch10_onnx}: ORT INT8 shrank the model file by \textbf{3.27$\times$} ($5.00\text{ MB} \rightarrow 1.53\text{ MB}$) with essentially zero radiometric drift ($0.0002\%$ flux drift, $+0.01\text{ dB}$ PSNR drift!), \emph{yet} its mean latency was $116.65\text{ ms}$ vs.\ $60.99\text{ ms}$ for FP32!
+
+Why? Because on consumer x86 CPUs without dedicated AVX-512 VNNI INT8 matrix units, dynamic quantization spends extra time quantizing and dequantizing activations around small $3\times 3$ depth-rich convolutions (and Stage~1's 12-step FP32 RL loop remains in FP32). Reporting that honest hardware trade-off---recommending \textbf{ORT FP32 ($60.99\text{ ms}$, $16.40\text{ FPS}$)} for fastest desktop/server CPU throughput and \textbf{ORT INT8 ($1.53\text{ MB}$)} for flash-memory-constrained satellite/edge payloads---is the hallmark of real scientific engineering!
+\end{pitfallbox}
+
+\begin{figure}[H]
+  \centering
+  \includegraphics[width=0.98\textwidth]{../../outputs/figures/onnx_latency_benchmark.png}
+  \caption{ONNX Runtime CPU latency, model footprint compression ($3.27\times$), and 24-galaxy radiometric drift guardrail audit across PyTorch FP32, ORT FP32, and ORT INT8.}
+  \label{fig:ch10_onnx_bench}
+\end{figure}
+
+\begin{eobox}[Earth Observation Twin: Onboard Satellite Edge Inference (\texttt{VISTAR} \& CubeSats)]
+Downlinking raw multi-band imagery from Low Earth Orbit is bottlenecked by radio bandwidth. Deploying a $1.53\text{ MB}$ INT8 or $5.00\text{ MB}$ FP32 ONNX model directly onto an onboard flight computer (like ESA's $\Phi$-Sat-1/2 or ISRO's future smart EO payloads) allows real-time super-resolution and cloud/water triage in orbit---provided every quantized checkpoint passes a hard **radiometric drift guardrail** just like KINETIC's!
+\end{eobox}
+
+\begin{checkbox}[Test Yourself in 60 Seconds]
+\begin{enumerate}[leftmargin=1.5em]
+  \item Why did KINETIC replace \texttt{torch.asinh(x)} with \texttt{torch.log(x + torch.sqrt(x*x + 1.0))} in \texttt{src/model.py}?
+  \item Even after INT8 quantization, why did KINETIC's Global Flux Drift stay at an astonishing $0.0002\%$?
+  \item When would you choose \texttt{kinetic\_net.onnx} (FP32) vs.\ \texttt{kinetic\_net\_int8.onnx} (INT8) in production?
+\end{enumerate}
+\emph{(Check your answers in Appendix~B!)}
+\end{checkbox}
