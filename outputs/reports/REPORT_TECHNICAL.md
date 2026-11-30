@@ -43,6 +43,17 @@ Evaluated identically across **(A) Real Held-Out GALEX FUV + NUV + SDSS r-band**
 | :---: | :---: |
 | ![4-Panel Restoration](../figures/02_test_galaxies_restoration_panel.png) | ![Radial Surface-Brightness Profiles](../figures/03_radial_surface_brightness_profiles.png) |
 
+### Resolution-Matched UV vs. Optical Contribution Diagnostics (`06_radial_color_and_uv_excess_profiles.png`)
+
+Using calibrated AB zeropoints (`ZP_FUV = 18.82`, `ZP_r = 22.50`), `compute_uv_optical_radial_diagnostics()` computes three normalized UV-vs.-optical radial metrics across all `24` unseen test galaxies (`outputs/reports/uv_optical_radial_diagnostics.csv`, verified by `test_uv_optical_radial_diagnostics_flat_color_invariance`, `6/6` `pytest` passing):
+1. **Calibrated Color Profile** $(\text{FUV} - r)(r) = \mu_{\text{FUV}}(r) - \mu_r(r)$ (`< 3` Blue Cloud, `3–5` Green Valley, `> 5` Red Sequence).
+2. **Normalized UV-to-Optical Excess (sSFR Proxy)** $\mathcal{R}_{\text{UV/opt}}(r) = [I_{\text{FUV}}(r)/I_r(r)] / [\Sigma I_{\text{FUV}}/\Sigma I_r]$ (`> 1` UV/SFR-dominated, `< 1` optical-dominated).
+3. **Fractional Light Excess** $\Delta f(r) = f_{\text{FUV}}(r) - f_r(r)$ (pinpointing radial annuli with excess star formation vs. stellar mass).
+
+Notably, on compact central starbursts (`Gal #0`, `Gal #9`), raw `4.2″` GALEX PSF smearing **inverted** the apparent core excess ($\mathcal{R}_{\text{UV/opt}}(r<3″) < 1$), whereas KINETIC recovers the true Blue Cloud central starburst ($\Delta(\text{out}-\text{core}) = +1.16, +1.31\text{ mag}$) while preserving inside-out quenching / outer star-forming rings on `Gal #4, #13, #18, #23` ($\Delta(\text{out}-\text{core}) = -0.30$ to $-1.09\text{ mag}$).
+
+![Resolution-Matched UV vs. Optical Radial Diagnostics](../figures/06_radial_color_and_uv_excess_profiles.png)
+
 ---
 
 ## 3. 3-Input Tri-Band ONNX Runtime CPU Deployment Benchmark

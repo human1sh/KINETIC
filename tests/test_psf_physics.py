@@ -12,6 +12,7 @@ from src.psf_physics import (
 from src.model import KineticNet
 from src.wcs_aligner import subtract_border_sky
 from src.dataset import create_galaxy_splits
+from src.photometry import compute_uv_optical_radial_diagnostics
 
 
 def test_psf_kernels_are_normalized() -> None:
@@ -72,3 +73,16 @@ def test_galaxy_splits_are_leak_free() -> None:
     assert len(tr & te) == 0
     assert len(va & te) == 0
     assert len(tr) + len(va) + len(te) == n_expected
+
+
+def test_uv_optical_radial_diagnostics_flat_color_invariance() -> None:
+    """When FUV and SDSS are strictly proportional, R_UV/opt(r)==1 and Delta_f(r)==0."""
+    yy, xx = np.ogrid[:100, :100]
+    r2 = (xx - 49.5) ** 2 + (yy - 49.5) ** 2
+    sdr = np.exp(-r2 / (2.0 * 12.0**2)) + 1e-3
+    fuv = 0.01 * sdr  # exact flat color gradient
+    d = compute_uv_optical_radial_diagnostics(fuv, sdr, pixel_scale_arcsec=0.396)
+    valid = np.isfinite(d["r_uv_opt"])
+    assert np.allclose(d["r_uv_opt"][valid], 1.0, atol=1e-4)
+    assert np.allclose(d["delta_frac"], 0.0, atol=1e-4)
+    assert abs(d["color_gradient_mag"]) < 1e-3

@@ -45,6 +45,12 @@ Azimuthally averaged surface-brightness profiles (with shaded `±1σ` $D_4$ equi
 
 ![Azimuthally Averaged Radial Surface-Brightness Profiles with ±1σ Uncertainty](../figures/03_radial_surface_brightness_profiles.png)
 
+### Direct High-SFR vs. Low-SFR Region Comparison (`(FUV − r)`, $\mathcal{R}_{\text{UV/opt}}$, and $\Delta f$)
+
+Because KINETIC harmonizes GALEX FUV onto the SDSS optical grid while conserving flux, we can directly compare UV star formation against optical stellar mass at every radius — cleanly separating **central starbursts** (`Gal #0, #9`, where raw `4.2″` GALEX blur previously hid the blue core!) from **inside-out quenching / outer star-forming rings** (`Gal #4, #13, #18, #23`):
+
+![Resolution-Matched UV vs. Optical Radial Diagnostics](../figures/06_radial_color_and_uv_excess_profiles.png)
+
 - **3-Input Tri-Band ONNX Runtime on CPU (`100×100`):**
   - **ONNX INT8 (`1.53 MB`, `3.27×` smaller):** **`141.8 ms` (`7.1 FPS`)**, passing the strict radiometric guardrail with **`0.0001%` flux drift** and `+0.02 dB` PSNR drift.
   - **ONNX FP32 (`5.00 MB`):** `159.1 ms` (`6.3 FPS`) with **`0.0000%` flux drift** vs. PyTorch (`96.6 ms`, `10.3 FPS`).

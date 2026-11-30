@@ -14,7 +14,11 @@ from astropy.stats import sigma_clipped_stats
 from src.dataset import create_galaxy_splits, KineticMultiModalDataset
 from src.psf_physics import DifferentiablePSFForwardOperator
 from src.model import KineticNet
-from src.photometry import compute_radial_masks, evaluate_galaxy_photometry
+from src.photometry import (
+    compute_radial_masks,
+    evaluate_galaxy_photometry,
+    compute_uv_optical_radial_diagnostics,
+)
 from src.baselines import richardson_lucy_deconvolve
 from src.wcs_aligner import load_2d_fits
 
@@ -481,6 +485,99 @@ def generate_diagnostic_figures(cfg: Dict, ckpt_path: str) -> List[Path]:
             fig5.savefig(onnx_fig, dpi=300)
             plt.close(fig5)
             saved_paths.append(onnx_fig)
+
+    # -------------------------------------------------------------------------
+    # Figure 6: Resolution-Matched UV vs. Optical Contribution Diagnostics
+    #   Col 1: Calibrated Radial (FUV - r) Color (Blue Cloud / Green Valley / Red Seq)
+    #   Col 2: Normalized UV-to-Optical Excess R_UV/opt(r) (>1 = UV/sSFR-dominated)
+    #   Col 3: Fractional Light Contribution Difference Delta_f = f_FUV(r) - f_r(r)
+    # -------------------------------------------------------------------------
+    diag_rows = []
+    for rec in records:
+        d_pred = compute_uv_optical_radial_diagnostics(rec["pred_hr"], rec["sdr"], px_scale)
+        diag_rows.append({
+            "test_galaxy_idx": rec["idx"],
+            "global_fuv_minus_r": d_pred["global_fuv_minus_r"],
+            "core_fuv_minus_r": d_pred["core_fuv_minus_r"],
+            "outskirt_fuv_minus_r": d_pred["outskirt_fuv_minus_r"],
+            "color_gradient_out_minus_core": d_pred["color_gradient_mag"],
+        })
+    reports_dir.mkdir(parents=True, exist_ok=True)
+    pd.DataFrame(diag_rows).to_csv(reports_dir / "uv_optical_radial_diagnostics.csv", index=False)
+
+    fig6, axes6 = plt.subplots(n_show, 3, figsize=(15.0, 2.7 * n_show), constrained_layout=True)
+    if n_show == 1:
+        axes6 = np.expand_dims(axes6, axis=0)
+
+    for row_idx, rec in enumerate(display_records):
+        d_init = compute_uv_optical_radial_diagnostics(rec["fuv_init"], rec["sdr"], px_scale)
+        d_pred = compute_uv_optical_radial_diagnostics(rec["pred_hr"], rec["sdr"], px_scale)
+        d_hi = compute_uv_optical_radial_diagnostics(rec["pred_hr"] + rec["std_hr"], rec["sdr"], px_scale)
+        d_lo = compute_uv_optical_radial_diagnostics(np.maximum(rec["pred_hr"] - rec["std_hr"], 0.0), rec["sdr"], px_scale)
+        r_c = d_pred["r_centers"]
+
+        # Col 1: (FUV - r) Color Profile
+        ax0 = axes6[row_idx, 0]
+        ax0.axhspan(-1.0, 3.0, color="#1f77b4", alpha=0.08)
+        ax0.axhspan(3.0, 5.0, color="#2ca02c", alpha=0.08)
+        ax0.axhspan(5.0, 9.0, color="#d62728", alpha=0.07)
+        ax0.axhline(3.0, color="#1f77b4", linestyle=":", linewidth=0.9, alpha=0.6)
+        ax0.axhline(5.0, color="#d62728", linestyle=":", linewidth=0.9, alpha=0.6)
+        ax0.plot(r_c, d_init["fuv_minus_r"], marker="o", markersize=2.8, color="#1f77b4", linewidth=1.4, label="Raw GALEX (4.2\")")
+        ax0.plot(r_c, d_pred["fuv_minus_r"], marker="s", markersize=2.8, color="#d62728", linewidth=1.8, label="KINETIC (±1σ D4)")
+        ax0.fill_between(r_c, d_hi["fuv_minus_r"], d_lo["fuv_minus_r"], color="#d62728", alpha=0.20)
+        ax0.axvline(core_r, color="black", linestyle="--", alpha=0.4, linewidth=0.9)
+        ax0.set_ylim(0.5, 7.5)
+        ax0.set_xlim(0, 18)
+        ax0.set_ylabel(f"Gal #{rec['idx']}\n(FUV − r) [mag]", fontsize=8.8, fontweight="bold")
+        ax0.grid(alpha=0.25)
+        ax0.text(
+            0.03, 0.93,
+            f"Global: {d_pred['global_fuv_minus_r']:.2f} | Δ(out−core): {d_pred['color_gradient_mag']:+.2f}",
+            transform=ax0.transAxes, fontsize=7.6, va="top",
+            bbox=dict(boxstyle="round,pad=0.2", facecolor="white", alpha=0.82),
+        )
+        if row_idx == 0:
+            ax0.set_title("A. Calibrated Color (FUV − r)\n(<3 Blue Cloud | 3–5 Green Valley | >5 Red)", fontsize=9.5, fontweight="bold")
+            ax0.legend(fontsize=7.2, loc="lower right")
+
+        # Col 2: Normalized UV-to-Optical Excess R_UV/opt(r)
+        ax1 = axes6[row_idx, 1]
+        ax1.axhline(1.0, color="black", linestyle="-", linewidth=1.1, alpha=0.7)
+        ax1.axhspan(1.0, 20.0, color="#1f77b4", alpha=0.07)
+        ax1.axhspan(0.05, 1.0, color="#d62728", alpha=0.06)
+        ax1.plot(r_c, d_init["r_uv_opt"], marker="o", markersize=2.8, color="#1f77b4", linewidth=1.4, label="Raw GALEX")
+        ax1.plot(r_c, d_pred["r_uv_opt"], marker="s", markersize=2.8, color="#d62728", linewidth=1.8, label="KINETIC")
+        ax1.axvline(core_r, color="black", linestyle="--", alpha=0.4, linewidth=0.9)
+        ax1.set_yscale("log")
+        ax1.set_ylim(0.08, 12.0)
+        ax1.set_xlim(0, 18)
+        ax1.set_ylabel(r"$\mathcal{R}_{\mathrm{UV/opt}}(r)$", fontsize=9.0)
+        ax1.grid(True, which="both", alpha=0.25)
+        if row_idx == 0:
+            ax1.set_title("B. Normalized UV/Optical Excess (sSFR Proxy)\n(>1 = UV/SFR-Dominated | <1 = Optical-Dominated)", fontsize=9.5, fontweight="bold")
+
+        # Col 3: Fractional Light Contribution Difference Delta_f(r)
+        ax2 = axes6[row_idx, 2]
+        df_vals = d_pred["delta_frac"] * 100.0
+        bar_cols = ["#1f77b4" if v >= 0 else "#d62728" for v in df_vals]
+        ax2.bar(r_c, df_vals, width=0.82, color=bar_cols, alpha=0.82, edgecolor="none")
+        ax2.axhline(0.0, color="black", linewidth=0.9)
+        ax2.axvline(core_r, color="black", linestyle="--", alpha=0.4, linewidth=0.9)
+        ax2.set_xlim(0, 18)
+        ax2.set_ylabel(r"$\Delta f(r)$ [%]", fontsize=9.0)
+        ax2.grid(axis="y", alpha=0.25)
+        if row_idx == 0:
+            ax2.set_title("C. Fractional Light Excess Δf = f_FUV − f_r\n(Blue >0: Excess SFR | Red <0: Excess Optical Mass)", fontsize=9.5, fontweight="bold")
+
+        if row_idx == n_show - 1:
+            for col_idx in range(3):
+                axes6[row_idx, col_idx].set_xlabel("Galactocentric Radius [arcsec]", fontsize=9.0)
+
+    color_fig = fig_dir / "06_radial_color_and_uv_excess_profiles.png"
+    fig6.savefig(color_fig, dpi=300)
+    plt.close(fig6)
+    saved_paths.append(color_fig)
 
     for p in saved_paths:
         print(f"[KINETIC Viz] Saved -> {p}")
