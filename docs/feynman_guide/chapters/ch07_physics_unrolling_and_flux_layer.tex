@@ -16,6 +16,35 @@ Because on a scientific catalog of $36$--$145$ galaxies, asking a black-box conv
 If you know the exact physics of a $31\times 31$ telescope blur, \textbf{give the physics to the network for free!} Let exact mathematics handle the heavy lifting of PSF deconvolution, and let the neural network focus $100\%$ of its brainpower on the part classical math \emph{cannot} do: suppressing Poisson speckle, sharpening tidal tails using $1.3''$ SDSS $r$-band edges, and preserving faint outer-disk flux!
 \end{plainbox}
 
+\subsection*{Code Under the Hood: Baking the Moffat PSF Inside \texttt{KineticNet} (\texttt{src/model.py})}
+Notice how \texttt{KineticNet.\_\_init\_\_} registers both the $31\times 31$ Moffat PSF kernel \emph{and} its spatial transpose right inside the neural network as frozen physics buffers:
+\begin{lstlisting}[title={\texttt{src/model.py} (lines 57--81) --- Registering Moffat PSF and flipped adjoint}]
+class KineticNet(nn.Module):
+    def __init__(
+        self,
+        base_ch: int = 32,
+        use_positivity_head: bool = True,
+        enforce_flux_conservation: bool = True,
+        rl_steps: int = 12,
+        psf_fwhm_arcsec: float = 4.2,
+        pixel_scale_arcsec: float = 0.396,
+        psf_kernel_size: int = 31,
+    ):
+        super().__init__()
+        self.use_positivity_head = use_positivity_head
+        self.enforce_flux_conservation = enforce_flux_conservation
+        self.rl_steps = rl_steps
+        self.psf_pad = psf_kernel_size // 2
+
+        psf_k = build_moffat_psf_kernel(
+            fwhm_arcsec=psf_fwhm_arcsec, beta=2.5,
+            pixel_scale_arcsec=pixel_scale_arcsec, kernel_size=psf_kernel_size,
+        )
+        self.register_buffer("psf_kernel", psf_k)
+        self.register_buffer("psf_kernel_flip", torch.flip(psf_k, dims=[2, 3]))
+\end{lstlisting}
+Keeping \texttt{psf\_kernel} and \texttt{psf\_kernel\_flip} inside the model itself means Stage~1 runs natively inside PyTorch and exports directly inside the single ONNX file without external helpers!
+
 \section{The 3-Stage Physics-Unrolled \texttt{KineticNet}}
 
 This realization birthed \textbf{Physics-Unrolled \texttt{KineticNet}} (v4 and v5 in \texttt{src/model.py}), a clean 3-stage hybrid pipeline where physics wraps the AI on \emph{both} sides:
@@ -78,6 +107,53 @@ Look at why this layer is a thing of mathematical beauty:
   \item \textbf{Fully differentiable:} During backpropagation, gradients flow smoothly through the quotient rule! If the network increases a bright core pixel by $+\delta$, the gradient automatically knows that the conservation layer will proportionally pull $-\delta$ away from surrounding pixels. The network learns to \emph{redistribute} photons honestly!
 \end{enumerate}
 
+\subsection*{Code Under the Hood: Complete 3-Stage \texttt{forward()} (\texttt{src/model.py})}
+\begin{lstlisting}[title={\texttt{src/model.py} (lines 136--191) --- Physics-Unrolled Stages 1, 2, and 3}]
+def forward(
+    self,
+    fuv_hr_init: torch.Tensor,
+    sdr_hr_norm: torch.Tensor,
+    nuv_hr_norm: Optional[torch.Tensor] = None,
+) -> torch.Tensor:
+    # Stage 1: Exact 12-step unrolled RL warm start (no gradient needed for fixed PSF)
+    uv_pos = torch.clamp(fuv_hr_init, min=0.0)
+    with torch.no_grad():
+        uv_rl = self._unrolled_rl_deconv(uv_pos)
+
+    # Stage 2: Invertible Luptitude Tri-Band SPADE U-Net residual
+    scale = torch.clamp(uv_rl.amax(dim=(2, 3), keepdim=True), min=1e-6)
+    softening = 0.05 * scale
+    x_ratio = uv_rl / softening
+    u_in = torch.log(x_ratio + torch.sqrt(x_ratio * x_ratio + 1.0))
+    uv_enc_in = u_in / 3.6888795
+    guide_in = self._extract_guide_stack(sdr_hr_norm, nuv_hr_norm)
+
+    g1 = self.guide_enc1(guide_in)
+    u1 = self.mod1(self.uv_enc1(uv_enc_in), g1)
+    g2 = self.guide_enc2(F.avg_pool2d(g1, 2))
+    u2 = self.mod2(self.uv_enc2(F.avg_pool2d(u1, 2)), g2)
+    g3 = self.guide_enc3(F.avg_pool2d(g2, 2))
+    u3 = self.mod3(self.uv_enc3(F.avg_pool2d(u2, 2)), g3)
+    b  = self.bottleneck(u3)
+    d2 = self.dec2(torch.cat([self.up2(b), u2], dim=1))
+    d1 = self.dec1(torch.cat([self.up1(d2), u1], dim=1))
+
+    delta_u = 0.45 * torch.tanh(self.out_conv(d1))
+    u_out = u_in + delta_u
+    if self.use_positivity_head:
+        u_out = torch.clamp(u_out, min=0.0)
+    pred_physical = softening * (0.5 * (torch.exp(u_out) - torch.exp(-u_out)))
+
+    # Stage 3: Differentiable radiometric flux-conservation projection
+    if self.enforce_flux_conservation:
+        target_flux = uv_pos.sum(dim=(1, 2, 3), keepdim=True)
+        pred_flux = pred_physical.sum(dim=(1, 2, 3), keepdim=True)
+        pred_physical = pred_physical * (target_flux / torch.clamp(pred_flux, min=1e-8))
+
+    return pred_physical
+\end{lstlisting}
+Notice how clean and readable the entire 3-stage architecture is: Stage~1 gives us the exact 12-step Moffat deconvolution for free, Stage~2 refines structure in smooth Luptitude space with Tri-Band SPADE gates, and Stage~3 locks global flux conservation before returning linear CPS flux!
+
 \begin{toybox}[Work It Out By Hand: Differentiable Flux Conservation in Action]
 Suppose an input $2\times 2$ galaxy patch has total observed flux $F_{\text{obs}} = 20.0\text{ cps}$. Stage~2 (the U-Net) sharpens the core and outputs a raw positive prediction:
 \[
@@ -110,6 +186,39 @@ Imagine asking an expert art restorer to sharpen a blurry photograph 8 times---o
 \end{plainbox}
 
 Across all \textbf{24 unseen test galaxies}, this $D_4$ symmetry ensemble yields a clean, well-behaved relative epistemic uncertainty of \textbf{mean $5.27\%$ (range $2.47\%$--$7.21\%$)} and powers the shaded $\pm 1\sigma$ confidence bands on every radial surface-brightness and star-formation profile in Chapters~9 and~10!
+
+\subsection*{Code Under the Hood: 8-Fold $D_4$ Equivariance Uncertainty (\texttt{src/model.py})}
+\begin{lstlisting}[title={\texttt{src/model.py} (lines 193--226) --- Calibration-free D4 posterior mean and std}]
+@torch.no_grad()
+def predict_with_d4_uncertainty(
+    self,
+    fuv_hr_init: torch.Tensor,
+    sdr_hr_norm: torch.Tensor,
+    nuv_hr_norm: Optional[torch.Tensor] = None,
+) -> Tuple[torch.Tensor, torch.Tensor]:
+    preds = []
+    for flip in (False, True):
+        for k in range(4):
+            f_in = torch.rot90(fuv_hr_init, k=k, dims=(2, 3))
+            s_in = torch.rot90(sdr_hr_norm, k=k, dims=(2, 3))
+            n_in = torch.rot90(nuv_hr_norm, k=k, dims=(2, 3)) if nuv_hr_norm is not None else None
+            if flip:
+                f_in = torch.flip(f_in, dims=(3,))
+                s_in = torch.flip(s_in, dims=(3,))
+                n_in = torch.flip(n_in, dims=(3,)) if n_in is not None else None
+
+            out = self.forward(f_in, s_in, n_in)
+
+            # Invert in exact reverse order: unflip first, then rotate back by (4 - k) % 4
+            if flip:
+                out = torch.flip(out, dims=(3,))
+            out = torch.rot90(out, k=(4 - k) % 4, dims=(2, 3))
+            preds.append(out)
+
+    stack = torch.stack(preds, dim=0)  # [8, B, 1, H, W]
+    return stack.mean(dim=0), stack.std(dim=0)
+\end{lstlisting}
+Check the inverse order on lines 21--23: because $D_4$ is non-commutative, if we rotated by $k$ \emph{first} and flipped \emph{second}, we must un-flip \emph{first} and rotate back by $(4-k)\bmod 4$ \emph{second}! And because every individual prediction \texttt{out} already satisfies non-negativity and exact flux conservation, their arithmetic mean \texttt{stack.mean(dim=0)} automatically preserves both laws too!
 
 \begin{eobox}[Earth Observation Twin: Physics-Unrolled Pan-Sharpening \& Energy-Conserving Layers]
 In Earth Observation, this exact paradigm is called \textbf{Deep Algorithm Unrolling} (e.g., unrolling proximal gradient descent or ISTA for hyperspectral super-resolution and SAR despeckling). Embedding a hard \textbf{radiometric projection layer} at the end of an EO pan-sharpening network guarantees that every $4\times 4$ block of sharpened $10\text{ m}$ pixels averages back to the exact observed $40\text{ m}$ coarse reflectance---making the output legally and scientifically usable for carbon accounting and crop yield modeling!

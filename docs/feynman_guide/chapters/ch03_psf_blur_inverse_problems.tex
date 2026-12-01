@@ -15,6 +15,29 @@ Think of the true, infinitely sharp sky $X_{\text{true}}$ as a collection of mil
 Adding up all those overlapping fuzzy stamps is the mathematical operation called \textbf{2D Convolution} ($H \ast X_{\text{true}}$).
 \end{plainbox}
 
+\subsection*{Code Under the Hood: Registering the PSF as a Physics Buffer (\texttt{src/psf\_physics.py})}
+\begin{lstlisting}[title={\texttt{src/psf\_physics.py} (lines 49--67) --- Fixed telescope PSF inside PyTorch}]
+class DifferentiablePSFForwardOperator(nn.Module):
+    def __init__(
+        self,
+        psf_fwhm_arcsec: float = 4.2,
+        pixel_scale_arcsec: float = 0.396,
+        kernel_size: int = 31,
+        downsample_factor: int = 4,
+        profile: str = "moffat",
+        moffat_beta: float = 2.5,
+    ):
+        super().__init__()
+        self.downsample_factor = downsample_factor
+        self.pad = kernel_size // 2
+        if profile == "moffat":
+            kernel = build_moffat_psf_kernel(psf_fwhm_arcsec, moffat_beta, pixel_scale_arcsec, kernel_size)
+        else:
+            kernel = build_gaussian_psf_kernel(psf_fwhm_arcsec, pixel_scale_arcsec, kernel_size)
+        self.register_buffer("psf_kernel", kernel)
+\end{lstlisting}
+Why use \texttt{self.register\_buffer("psf\_kernel", kernel)} instead of \texttt{nn.Parameter}? Because \texttt{psf\_kernel} is \textbf{known telescope physics}, not a learnable weight! A PyTorch buffer moves automatically to GPU/CPU and embeds cleanly into ONNX graphs, while remaining frozen during gradient descent.
+
 \section{Gaussian vs.\ Moffat ($\beta = 2.5$): Why the Wings Matter!}
 
 Many introductory textbooks model a telescope PSF as a pure 2D Gaussian bell curve:
@@ -28,6 +51,36 @@ Astronomers model real PSFs with the \textbf{2D Moffat profile} (\texttt{build\_
   H_{\text{Moffat}}(r) = C \left(1 + \frac{r^2}{\alpha^2}\right)^{-\beta}, \qquad \alpha = \frac{\text{FWHM}_{\text{px}}}{2\sqrt{2^{1/\beta} - 1}},
 \]
 where $C$ normalizes the kernel so that $\sum_{u,v} H(u,v) = 1.0$ (exact photon conservation!). In KINETIC, we use $\text{FWHM} = 4.2''$ ($4.2 / 0.396 = 10.61\text{ HR pixels}$), $\beta = 2.5$, and a generous \textbf{$31 \times 31$ pixel kernel} covering $31 \times 0.396'' = \mathbf{12.28''}$ (nearly $3\times$ the FUV FWHM) so the extended Moffat wings are captured cleanly rather than chopped off!
+
+\subsection*{Code Under the Hood: Building Normalized 2D Gaussian \& Moffat Kernels (\texttt{src/psf\_physics.py})}
+\begin{lstlisting}[title={\texttt{src/psf\_physics.py} (lines 7--39) --- Exact unit-sum PSF kernel builders}]
+def build_gaussian_psf_kernel(
+    fwhm_arcsec: float, pixel_scale_arcsec: float = 0.396, kernel_size: int = 31
+) -> torch.Tensor:
+    if kernel_size % 2 == 0:
+        kernel_size += 1
+    sigma_px = (fwhm_arcsec / pixel_scale_arcsec) / (2.0 * math.sqrt(2.0 * math.log(2.0)))
+    ax = torch.arange(kernel_size, dtype=torch.float32) - (kernel_size // 2)
+    yy, xx = torch.meshgrid(ax, ax, indexing="ij")
+    kernel = torch.exp(-(xx**2 + yy**2) / (2.0 * sigma_px**2))
+    kernel = kernel / kernel.sum()
+    return kernel.view(1, 1, kernel_size, kernel_size)
+
+def build_moffat_psf_kernel(
+    fwhm_arcsec: float, beta: float = 2.5, pixel_scale_arcsec: float = 0.396, kernel_size: int = 31
+) -> torch.Tensor:
+    if kernel_size % 2 == 0:
+        kernel_size += 1
+    fwhm_px = fwhm_arcsec / pixel_scale_arcsec
+    alpha = fwhm_px / (2.0 * math.sqrt(2.0 ** (1.0 / beta) - 1.0))
+    ax = torch.arange(kernel_size, dtype=torch.float32) - (kernel_size // 2)
+    yy, xx = torch.meshgrid(ax, ax, indexing="ij")
+    r2 = xx**2 + yy**2
+    kernel = (1.0 + r2 / (alpha**2)) ** (-beta)
+    kernel = kernel / kernel.sum()
+    return kernel.view(1, 1, kernel_size, kernel_size)
+\end{lstlisting}
+Notice \texttt{if kernel\_size \% 2 == 0: kernel\_size += 1} enforces an odd kernel size so the peak sits on an exact central pixel \texttt{(15, 15)} with zero half-pixel astrometric shift, and \texttt{kernel / kernel.sum()} enforces discrete unit sum ($\sum H = 1$).
 
 \begin{figure}[H]
 \centering
@@ -74,6 +127,19 @@ where:
 
 Because $\sum H = 1$ and $\mathcal{D}_{4\times}$ sums every disjoint $4\times 4$ block, the forward operator strictly conserves total flux: $\sum \mathcal{A}(X_{\text{HR}}) = \sum X_{\text{HR}}$ (verified in \texttt{test\_forward\_operator\_conserves\_total\_flux}).
 
+\subsection*{Code Under the Hood: Differentiable Convolution + $4\times$ Sum-Pooling (\texttt{src/psf\_physics.py})}
+\begin{lstlisting}[title={\texttt{src/psf\_physics.py} (lines 69--82) --- Forward PSF convolution and flux pooling}]
+def convolve_hr(self, img_hr: torch.Tensor) -> torch.Tensor:
+    padded = F.pad(img_hr, (self.pad, self.pad, self.pad, self.pad), mode="reflect")
+    return F.conv2d(padded, self.psf_kernel)
+
+def forward(self, img_hr: torch.Tensor) -> torch.Tensor:
+    blurred_hr = self.convolve_hr(img_hr)
+    s = self.downsample_factor
+    return F.avg_pool2d(blurred_hr, kernel_size=s, stride=s) * (s * s)
+\end{lstlisting}
+Notice two crucial details: (1) \texttt{F.pad(..., mode="reflect")} avoids artificial zero walls around the $39.6''$ cutout edge, and (2) \texttt{F.avg\_pool2d} computes the *mean* over each $4\times 4$ block, so multiplying by \texttt{s * s = 16} converts the block mean into the exact **block sum** (total CPS per coarse LR pixel)!
+
 \section{Why Deconvolution Is Fundamentally Ill-Posed}
 
 Going \emph{forward} ($X_{\text{HR}} \rightarrow Y_{\text{LR}}$) is easy, fast, and unique. Going \emph{backward} ($Y_{\text{LR}} \rightarrow X_{\text{HR}}$, called \textbf{deconvolution} or an \textbf{inverse problem}) is famously treacherous! Jacques Hadamard defined a problem as \textbf{ill-posed} if the solution is not unique or explodes when tiny noise is added. Deconvolution fails \emph{both} tests:
@@ -99,6 +165,25 @@ Compute the interior blurred pixels $Y[i] = 0.25\,X[i-1] + 0.50\,X[i] + 0.25\,X[
 \end{itemize}
 Both the completely flat sky $X_A$ and the wild sawtooth checkerboard $X_B$ blur to the \emph{exact same} observation $10.0$! Because the checkerboard frequency has $\widehat{H}(k_{\max}) = 0$, the blur erased it completely. You can add $+1000\cdot(-1)^i$ to any solution and the telescope literally cannot tell the difference! That is why every real deconvolution method needs \textbf{regularization}---and why KINETIC brings in the sharp $1.3''$ SDSS $r$-band image as a physical structural prior.
 \end{toybox}
+
+\subsection*{Code Under the Hood: Wiring Telescope Physics From \texttt{configs/default.yaml}}
+\begin{lstlisting}[title={\texttt{configs/default.yaml} (lines 13--20) \& \texttt{src/train.py} (lines 51--56) --- Physics forward config}]
+# configs/default.yaml
+physics:
+  target_pixel_scale_arcsec: 0.396   # Native SDSS r-band pixel scale
+  galex_fuv_fwhm_arcsec: 4.2         # GALEX FUV nominal FWHM (~4.2")
+  psf_kernel_size_px: 31             # Odd kernel size covering ~12.3" (> 2.9x FUV FWHM)
+  downsample_factor: 4               # 0.396"/px -> 1.584"/px (exact 4x ratio)
+
+# src/train.py
+forward_op = DifferentiablePSFForwardOperator(
+    psf_fwhm_arcsec=cfg["physics"]["galex_fuv_fwhm_arcsec"],
+    pixel_scale_arcsec=cfg["physics"]["target_pixel_scale_arcsec"],
+    kernel_size=cfg["physics"]["psf_kernel_size_px"],
+    downsample_factor=cfg["physics"]["downsample_factor"],
+).to(device)
+\end{lstlisting}
+Every physical constant lives in one declarative YAML file---making KINETIC instantly portable to JWST, HST, or Sentinel-2/MODIS simply by swapping \texttt{psf\_fwhm\_arcsec}, \texttt{target\_pixel\_scale\_arcsec}, and \texttt{downsample\_factor}.
 
 \begin{astrobox}[Astrophysics Link: \texttt{create\_UVIT\_PSF} and Starburst Cores]
 In projects like \texttt{create\_UVIT\_PSF} and NGC~4571 surface photometry, measuring the empirical PSF from foreground field stars always reveals a bright core plus a faint Moffat halo. Ignoring that Moffat halo makes the inner $4''$ starburst look artificially fainter and the $4''$--$16''$ outer disk look artificially brighter, biasing radial star-formation gradients!

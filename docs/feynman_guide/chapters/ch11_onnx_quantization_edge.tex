@@ -6,6 +6,28 @@ Training a scientific neural network in PyTorch is wonderful for research, \emph
 
 To make Tri-Band KINETIC truly deployment-ready, \texttt{src/export\_onnx.py} exports our 3-input \texttt{KineticNet} (\texttt{fuv\_hr\_init}, \texttt{sdr\_hr\_norm}, \texttt{nuv\_hr\_norm}) into \textbf{ONNX (Open Neural Network Exchange, opset 18)} so it runs standalone inside lightweight C++ \textbf{ONNX Runtime (ORT)} in both \textbf{FP32} and compressed \textbf{INT8} precision---and audits every single exported model on all 24 held-out test galaxies!
 
+\subsection*{Code Under the Hood: Exporting a Dynamic-Shape 3-Input ONNX Graph (\texttt{src/export\_onnx.py})}
+\begin{lstlisting}[title={\texttt{src/export\_onnx.py} (lines 111--132) --- Tri-Band ONNX opset-18 export}]
+sz = cfg["dataset"]["cutout_size_px"]
+dummy_fuv = torch.rand(1, 1, sz, sz, dtype=torch.float32) * 1e-3
+dummy_sdr = torch.randn(1, 1, sz, sz, dtype=torch.float32)
+dummy_nuv = torch.rand(1, 1, sz, sz, dtype=torch.float32)
+
+torch.onnx.export(
+    model, (dummy_fuv, dummy_sdr, dummy_nuv), str(onnx_fp32_path),
+    export_params=True, opset_version=18, dynamo=False, do_constant_folding=True,
+    input_names=["fuv_hr_init", "sdr_hr_norm", "nuv_hr_norm"],
+    output_names=["fuv_hr_pred"],
+    dynamic_axes={
+        "fuv_hr_init": {0: "batch", 2: "height", 3: "width"},
+        "sdr_hr_norm": {0: "batch", 2: "height", 3: "width"},
+        "nuv_hr_norm": {0: "batch", 2: "height", 3: "width"},
+        "fuv_hr_pred": {0: "batch", 2: "height", 3: "width"},
+    },
+)
+\end{lstlisting}
+Setting \texttt{dynamic\_axes} on batch, height, and width means the single exported \texttt{kinetic\_net.onnx} file handles arbitrary galaxy cutout sizes ($64\times 64$, $100\times 100$, or $256\times 256$) and batch sizes without re-exporting!
+
 \section{The Elementary Identity Trick: Exporting $\operatorname{asinh}$ and $\sinh$ Universally}
 
 Here is a real-world engineering snag you hit the moment you export astronomical Luptitudes to ONNX: many edge runtimes and INT8 quantizers lack native hardware kernels for hyperbolic operators like \texttt{Asinh} and \texttt{Sinh} (or throw opset-compatibility warnings!).
@@ -15,6 +37,16 @@ Instead of dropping Luptitudes, we used two exact, textbook mathematical identit
   \operatorname{asinh}(x) \equiv \ln\!\left(x + \sqrt{x^2 + 1}\right), \qquad \sinh(u) \equiv \frac{e^{u} - e^{-u}}{2}.
 \]
 Every CPU, GPU, NPU, and ONNX runtime on Earth supports \texttt{Log}, \texttt{Sqrt}, \texttt{Exp}, \texttt{Mul}, and \texttt{Add}! The result: an ultra-clean \textbf{3-input opset-18 ONNX graph} whose maximum absolute numerical difference vs.\ PyTorch FP32 is an astonishing \textbf{$1.21 \times 10^{-7}$} (single-precision floating-point machine epsilon!) and \textbf{$0.0000\%$ flux drift}!
+
+\subsection*{Code Under the Hood: Universal Elementary \texttt{asinh} and \texttt{sinh} (\texttt{src/model.py})}
+\begin{lstlisting}[title={\texttt{src/model.py} (lines 154--156 \& 182--183) --- ONNX-safe Luptitude math}]
+# Exact elementary asinh(x) = log(x + sqrt(x^2 + 1)) -> avoids unsupported aten::asinh
+x_ratio = uv_rl / softening
+u_in = torch.log(x_ratio + torch.sqrt(x_ratio * x_ratio + 1.0))
+
+# Exact elementary sinh(u) = 0.5 * (exp(u) - exp(-u)) -> universal ONNX + INT8 support
+pred_physical = softening * (0.5 * (torch.exp(u_out) - torch.exp(-u_out)))
+\end{lstlisting}
 
 \section{FP32 vs.\ INT8 Quantization: $3.27\times$ Smaller AND Faster in ORT!}
 
@@ -35,6 +67,27 @@ Set the symmetric INT8 scale factor $s_q = \max(|w|) / 127 = 1.27 / 127 = \mathb
   \item \textbf{Dequantize during math:} $\hat{w} = 0.01 \times [-64, 0, 32, 127] = [-0.64, 0.00, +0.32, +1.27]$---here with zero error, and in general with tiny rounding noise $\le 0.5\,s_q$!
 \end{enumerate}
 \end{toybox}
+
+\subsection*{Code Under the Hood: Dynamic INT8 Compression \& Timing Harness (\texttt{src/export\_onnx.py})}
+\begin{lstlisting}[title={\texttt{src/export\_onnx.py} (lines 26--40 \& 137--141) --- Dynamic quantization and warmup timing}]
+quantize_dynamic(
+    model_input=str(onnx_fp32_path),
+    model_output=str(onnx_int8_path),
+    weight_type=QuantType.QUInt8,
+)
+
+def _benchmark_callable(fn, n_warmup: int = 10, n_runs: int = 60) -> Dict[str, float]:
+    for _ in range(n_warmup):
+        fn()
+    times_ms = []
+    for _ in range(n_runs):
+        t0 = time.perf_counter()
+        fn()
+        times_ms.append((time.perf_counter() - t0) * 1000.0)
+    arr = np.asarray(times_ms, dtype=np.float64)
+    return {"mean_ms": round(float(np.mean(arr)), 2), "p95_ms": round(float(np.percentile(arr, 95)), 2)}
+\end{lstlisting}
+Why run 10 untimed warmup iterations before timing 60 inference calls? Because ORT compiles memory-allocation plans and populates CPU L1/L2 caches on the first few calls---benchmarking without warmup measures cold-start allocation instead of steady-state throughput!
 
 \section{3-Input Tri-Band CPU Benchmark \& The Radiometric Drift Guardrail}
 
@@ -64,6 +117,25 @@ Look closely at Table~\ref{tab:ch11_onnx}:
   \item \textbf{PyTorch FP32 ($96.61\text{ ms}$, $10.35\text{ FPS}$)} remains fastest on desktop Python/MKL because Stage~1's 12-step $31\times 31$ FFT/im2col Moffat convolution benefits from MKL's multi-threaded FP32 kernels, while standalone C++ ORT eliminates the entire PyTorch runtime dependency for edge and survey deployments!
 \end{itemize}
 \end{pitfallbox}
+
+\subsection*{Code Under the Hood: Automated Radiometric Drift Guardrail (\texttt{src/export\_onnx.py})}
+Every quantized model must earn its deployment badge by passing an explicit scientific audit on all $24$ unseen galaxies---if drift ever exceeds $0.5\%$ flux or $0.5\text{ dB}$ PSNR, the script automatically deletes the quantized binary!
+\begin{lstlisting}[title={\texttt{src/export\_onnx.py} (lines 234--255) --- Auto-discard radiometric guardrail}]
+int8_eval = _eval_runtime_on_test_set(ort_int8_predict, test_ds, forward_op, cfg)
+flux_drift = abs(int8_eval["mean_global_flux_err_pct"] - pt_eval["mean_global_flux_err_pct"])
+outskirt_drift = abs(int8_eval["mean_outskirt_flux_err_pct"] - pt_eval["mean_outskirt_flux_err_pct"])
+psnr_drift = int8_eval["mean_forward_lr_psnr_db"] - pt_eval["mean_forward_lr_psnr_db"]
+
+passed = (
+    flux_drift <= max_flux_drift_pct
+    and outskirt_drift <= max_flux_drift_pct
+    and abs(psnr_drift) <= max_psnr_drift_db
+)
+status = "ACCEPTED" if passed else "REJECTED (auto-discarded by radiometric guardrail)"
+if not passed:
+    onnx_int8_path.unlink(missing_ok=True)
+\end{lstlisting}
+Because Stage~3's differentiable flux-conservation layer is baked right inside the exported ONNX graph, even INT8 quantization stays locked at $0.0001\%$ flux drift!
 
 \begin{figure}[H]
   \centering

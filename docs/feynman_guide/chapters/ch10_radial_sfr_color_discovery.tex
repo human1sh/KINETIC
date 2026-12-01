@@ -17,6 +17,17 @@ When you divide or subtract those two mismatched images, \textbf{the center look
 Imagine painting a bullseye where the inner circle and outer ring have the \emph{exact same} shade of purple (equal red and blue paint). Now blur \emph{only} the blue paint with a wet sponge! The blue paint smears out of the center and pools into the outer ring. Step back and look: the center suddenly looks bright red, and the outer ring looks bright blue---even though the true painting was uniform purple! To see the true color of the galaxy, you must either blur the sharp red image \emph{down} (destroying your $1.3''$ resolution!) or deconvolve the blurry blue image \emph{up} with KINETIC!
 \end{plainbox}
 
+\subsection*{Code Under the Hood: Computing Raw vs.\ Restored Color Diagnostics (\texttt{src/visualize.py})}
+Before plotting, \texttt{src/visualize.py} feeds the raw $4.2''$ FUV input, KINETIC's $D_4$ mean prediction, and its $\pm 1\sigma$ uncertainty envelopes into the exact same diagnostic function against the sharp $1.3''$ SDSS $r$-band guide:
+\begin{lstlisting}[title={\texttt{src/visualize.py} (lines 497--505) --- Paired raw vs. KINETIC radial diagnostics}]
+for rec in records:
+    d_init = compute_uv_optical_radial_diagnostics(rec["fuv_init"], rec["sdr"], px_scale)
+    d_pred = compute_uv_optical_radial_diagnostics(rec["pred_hr"],  rec["sdr"], px_scale)
+    d_hi   = compute_uv_optical_radial_diagnostics(rec["pred_hr"] + rec["std_hr"], rec["sdr"], px_scale)
+    d_lo   = compute_uv_optical_radial_diagnostics(np.maximum(rec["pred_hr"] - rec["std_hr"], 0.0), rec["sdr"], px_scale)
+\end{lstlisting}
+Running all four arrays through one shared helper ensures that raw GALEX and KINETIC are graded on identical $1''$-wide concentric rings!
+
 \section{Three Normalized UV-vs.-Optical Radial Diagnostics}
 
 To measure where young star formation lives relative to old stellar mass without fooling ourselves, \texttt{src/photometry.py} computes \textbf{three complementary radial diagnostics} from the center ($r = 0''$) out to $r = 16''$:
@@ -53,6 +64,36 @@ To measure where young star formation lives relative to old stellar mass without
 
 All three diagnostics are permanently locked against mathematical bugs by our 6th automated unit test in \texttt{tests/test\_psf\_physics.py} (\texttt{test\_uv\_optical\_radial\_diagnostics\_flat\_color\_invariance}), which proves that a flat-color synthetic galaxy yields exact $R_{\text{UV/opt}}(r) \equiv 1.0$, $\Delta f(r) \equiv 0.0$, and $\Delta(\text{FUV}-r) \equiv 0.0$.
 
+\subsection*{Code Under the Hood: Complete Diagnostic Function (\texttt{src/photometry.py})}
+\begin{lstlisting}[title={\texttt{src/photometry.py} (lines 126--172) --- Exact AB color, R\_UV/opt, and Delta\_f}]
+fuv_pos, sdr_pos = np.maximum(fuv_hr, 0.0), np.maximum(sdr_hr, 0.0)
+px_area = pixel_scale_arcsec ** 2
+ap = r_map <= max_r
+fuv_tot = max(float(np.sum(fuv_pos[ap])), 1e-12)
+sdr_tot = max(float(np.sum(sdr_pos[ap])), 1e-12)
+global_ratio = fuv_tot / sdr_tot
+
+for i in range(len(r_centers)):
+    m = (r_map >= bin_edges[i]) & (r_map < bin_edges[i + 1])
+    if not np.any(m):
+        continue
+    f_sum, s_sum = float(np.sum(fuv_pos[m])), float(np.sum(sdr_pos[m]))
+    f_mean, s_mean = float(np.mean(fuv_pos[m])), float(np.mean(sdr_pos[m]))
+    delta_frac[i] = (f_sum / fuv_tot) - (s_sum / sdr_tot)
+    if f_mean > 1e-10 and s_mean > 1e-10:
+        mu_f = zp_fuv - 2.5 * np.log10(f_mean / px_area)
+        mu_s = zp_sdr - 2.5 * np.log10(s_mean / px_area)
+        fuv_minus_r[i] = mu_f - mu_s
+        r_uv_opt[i] = (f_mean / s_mean) / global_ratio
+
+core_m = r_map <= 4.0
+out_m  = (r_map > 4.0) & (r_map <= 16.0)
+col_core = (zp_fuv - 2.5 * np.log10(max(float(np.sum(fuv_pos[core_m])), 1e-12))) - (zp_sdr - 2.5 * np.log10(max(float(np.sum(sdr_pos[core_m])), 1e-12)))
+col_out  = (zp_fuv - 2.5 * np.log10(max(float(np.sum(fuv_pos[out_m])), 1e-12))) - (zp_sdr - 2.5 * np.log10(max(float(np.sum(sdr_pos[out_m])), 1e-12)))
+color_gradient_mag = float(col_out - col_core)
+\end{lstlisting}
+Notice how \texttt{(f\_mean / s\_mean) / global\_ratio} cancels out pixel area and zero-points cleanly, making $R_{\text{UV/opt}}(r)$ strictly dimensionless and distance-independent!
+
 \begin{toybox}[Work It Out By Hand: How a $4.2''$ PSF Invents a Fake $-1.1\text{ mag}$ Color Gradient]
 Suppose a real galaxy has a \textbf{perfectly flat color} everywhere, with $60\%$ of both its FUV and $r$-band light in the inner core ($r < 4''$) and $40\%$ in the outer disk ($4''$--$16''$):
 \[
@@ -78,7 +119,29 @@ Pure optical blur just turned a completely uniform galaxy into a fake ``strongly
 
 \section{All 24 Unseen Galaxies: Uncovering True Radial Star-Formation Structure}
 
-Figure~\ref{fig:ch10_all24_color} displays all three normalized UV-vs.-optical radial diagnostics across every single one of our \textbf{24 unseen test galaxies}, comparing raw $4.2''$ GALEX FUV (dashed) against KINETIC upward resolution-matched FUV (solid, with shaded $\pm 1\sigma$ $D_4$ uncertainty bands).
+Figure~\ref{fig:ch10_all24_color} displays all three normalized UV-vs.-optical radial diagnostics across every single one of our \textbf{24 unseen test galaxies}, comparing raw $4.2''$ GALEX FUV (blue) against KINETIC upward resolution-matched FUV (red, with shaded $\pm 1\sigma$ $D_4$ uncertainty bands).
+
+\subsection*{Code Under the Hood: Plotting the 24-Galaxy Atlas (\texttt{src/visualize.py})}
+\begin{lstlisting}[title={\texttt{src/visualize.py} (lines 521--585) --- 24-galaxy 3-column diagnostic atlas}]
+fig6, axes6 = plt.subplots(n_gal, 3, figsize=(15.0, 2.15 * n_gal), constrained_layout=True)
+for row_idx, rec in enumerate(records):
+    d_init, d_pred = init_diags[row_idx], pred_diags[row_idx]
+    d_hi, d_lo = hi_diags[row_idx], lo_diags[row_idx]
+    r_c = d_pred["r_centers"]
+    # Col A: (FUV - r) with Blue Cloud (<3), Green Valley (3-5), Red Sequence (>5) bands
+    axes6[row_idx, 0].axhspan(-1.0, 3.0, color="#1f77b4", alpha=0.08)
+    axes6[row_idx, 0].axhspan(3.0, 5.0,  color="#2ca02c", alpha=0.08)
+    axes6[row_idx, 0].axhspan(5.0, 9.0,  color="#d62728", alpha=0.07)
+    axes6[row_idx, 0].plot(r_c, d_init["fuv_minus_r"], marker="o", color="#1f77b4")
+    axes6[row_idx, 0].plot(r_c, d_pred["fuv_minus_r"], marker="s", color="#d62728")
+    axes6[row_idx, 0].fill_between(r_c, d_hi["fuv_minus_r"], d_lo["fuv_minus_r"], color="#d62728", alpha=0.20)
+    # Col B: Normalized sSFR Proxy R_UV/opt(r) on log scale (>1 UV-dominated)
+    axes6[row_idx, 1].axhline(1.0, color="black", linewidth=1.1)
+    axes6[row_idx, 1].plot(r_c, d_pred["r_uv_opt"], marker="s", color="#d62728")
+    # Col C: Fractional Light Excess Delta_f(r) (blue positive, red negative)
+    df_vals = d_pred["delta_frac"] * 100.0
+    axes6[row_idx, 2].bar(r_c, df_vals, width=0.82, color=["#1f77b4" if v >= 0 else "#d62728" for v in df_vals])
+\end{lstlisting}
 
 \begin{figure}[H]
   \centering
@@ -106,6 +169,21 @@ When we plot $\Delta(\text{FUV}-r)$ across all 24 unseen galaxies before and aft
 \end{enumerate}
 
 Notice why preserving \emph{both} populations ($46\%$ central starbursts AND $54\%$ inside-out quenched disks) is the ultimate proof of scientific honesty: if KINETIC were blindly copying SDSS optical cores into FUV, it would have forced \emph{every} galaxy to $\Delta \approx 0$ or $\Delta > 0$. Instead, Tri-Band NUV conditioning lets each galaxy reveal its true underlying astrophysics!
+
+\subsection*{Code Under the Hood: Quantifying the Population Gradient Shift (\texttt{src/visualize.py})}
+\begin{lstlisting}[title={\texttt{src/visualize.py} (lines 600--650) --- Population arrow plot and starburst count}]
+raw_c, raw_o = diag_df["raw_core_fuv_minus_r"].to_numpy(), diag_df["raw_outskirt_fuv_minus_r"].to_numpy()
+kin_c, kin_o = diag_df["core_fuv_minus_r"].to_numpy(), diag_df["outskirt_fuv_minus_r"].to_numpy()
+raw_g, kin_g = diag_df["raw_color_gradient"].to_numpy(), diag_df["color_gradient_out_minus_core"].to_numpy()
+
+# Panel A: Arrow from Raw (4.2") -> KINETIC deconvolved color coordinates
+for rc, ro, kc, ko in zip(raw_c, raw_o, kin_c, kin_o):
+    ax7a.annotate("", xy=(kc, ko), xytext=(rc, ro), arrowprops=dict(arrowstyle="->", color="gray", alpha=0.55))
+
+# Panel B: Count central starbursts (Delta > 0) before vs after upward resolution matching
+n_raw_sb = int(np.sum(raw_g > 0))  # 1 / 24 (median -1.01 mag)
+n_kin_sb = int(np.sum(kin_g > 0))  # 11 / 24 (median -0.01 mag)
+\end{lstlisting}
 
 \begin{figure}[H]
   \centering

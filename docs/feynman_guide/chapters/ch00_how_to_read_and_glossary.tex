@@ -86,6 +86,30 @@ Each chapter is written in Richard Feynman's spirit: \emph{never hide behind jar
   \item \textcolor{AccentTeal}{\textbf{Test Yourself in 60 Seconds}} --- Quick intuition checks at the end of every chapter, with complete worked solutions in Appendix~B.
 \end{itemize}
 
+\section*{Code Map: The End-to-End KINETIC Pipeline (\texttt{main.py})}
+
+Every single chapter in this guide maps directly to one stage of our production CLI in \texttt{main.py}. You can inspect the exact orchestration below before we dissect each piece from first principles:
+\begin{lstlisting}[title={\texttt{main.py} --- 7-stage end-to-end scientific pipeline}]
+# Stage 1: Pair FUV/SDR/NUV FITS and audit headers -> data/processed/paired_manifest.csv
+inspect_and_pair_dataset(FUV_DIR, SDR_DIR, NUV_DIR, cfg["paths"]["manifest_csv"])
+
+# Stage 2: Sky-subtract (Poisson MCP vs CCD) & reproject onto common 100x100 / 25x25 TAN WCS
+align_and_preprocess_all(
+    manifest_csv=cfg["paths"]["manifest_csv"],
+    processed_dir=cfg["paths"]["processed_dir"],
+    cutout_size_px=cfg["dataset"]["cutout_size_px"],       # 100 px -> 39.60" FOV
+    pixel_scale_arcsec=cfg["physics"]["target_pixel_scale_arcsec"], # 0.396"/px
+    method=cfg["physics"]["reproject_method"],              # "interp"
+    sky_sigma=cfg["physics"]["sky_sigma_clip"],             # 3.0 sigma
+)
+
+# Stage 3-7: Mass-stratified splits -> Physics-Unrolled Train -> 5-Way Eval -> ONNX -> Figures
+ckpt_path = train_and_evaluate(cfg)
+export_and_benchmark_onnx(cfg, str(ckpt_path))
+generate_diagnostic_figures(cfg, str(ckpt_path))
+\end{lstlisting}
+\textbf{How to read the code boxes in this book:} Every section of Chapters~1--11 includes the exact Python implementation from \texttt{src/} or \texttt{tests/}, paired with a plain-English walkthrough of \emph{why} each line exists physically and mathematically.
+
 \section*{Complete KINETIC Glossary (A--Z)}
 
 \renewcommand{\arraystretch}{1.22}

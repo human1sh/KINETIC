@@ -10,6 +10,18 @@ Once we have clean, sky-subtracted GALEX FUV, GALEX NUV, and SDSS $r$-band cutou
 
 If you feed misaligned images into a cross-sensor super-resolution network, the network sees the optical galaxy core shifted $2$ pixels to the left of the UV core. Trying to sharpen a UV galaxy using a shifted optical map is like trying to trace a pencil sketch when the tracing paper slid half an inch sideways---you smear out the real galaxy and hallucinate double cores!
 
+\subsection*{Code Under the Hood: Loading Pixel Data Together With Sky Geometry (\texttt{src/wcs\_aligner.py})}
+Whenever KINETIC opens a FITS cutout, it never loads the raw pixel array alone---it pairs the array with its exact 2D astrometric \texttt{WCS} object from the FITS header:
+\begin{lstlisting}[title={\texttt{src/wcs\_aligner.py} (lines 55--60) --- Loading 2D images with astrometric WCS}]
+def load_2d_fits(fits_path: str) -> Tuple[np.ndarray, WCS]:
+    with fits.open(fits_path, memmap=False) as hdul:
+        hdu = hdul[0] if hdul[0].data is not None else hdul[1]
+        data = np.squeeze(np.asarray(hdu.data, dtype=np.float64))
+        wcs = WCS(hdu.header, naxis=2)
+    return data, wcs
+\end{lstlisting}
+Promoting pixel arrays to \texttt{float64} before sky subtraction and reprojection prevents single-precision rounding errors when summing thousands of faint sky pixels.
+
 \section{RA, Dec, and the Tangent-Plane (\texttt{TAN}) WCS}
 
 Because the night sky is a giant hollow sphere surrounding Earth, astronomers specify every galaxy's position with two spherical angles:
@@ -19,6 +31,22 @@ Because the night sky is a giant hollow sphere surrounding Earth, astronomers sp
 \end{itemize}
 
 A digital image, however, is a flat 2D rectangle of $(x, y)$ pixels. How do you map a tiny curved patch of sky onto a flat rectangle? You press a flat sheet of glass tangent to the celestial sphere right at the galaxy's center $(\alpha_0, \delta_0)$ and project rays outward from the center of the sphere onto that glass. In astronomy, this exact projection is called the \textbf{Gnomonic Tangent-Plane Projection}---written in FITS headers as \texttt{RA---TAN} and \texttt{DEC--TAN}, or simply \textbf{TAN WCS} (World Coordinate System).
+
+\subsection*{Code Under the Hood: Constructing the Shared TAN WCS (\texttt{src/wcs\_aligner.py})}
+\begin{lstlisting}[title={\texttt{src/wcs\_aligner.py} (lines 43--52) --- Building the common North-up East-left TAN WCS}]
+def build_common_target_wcs(
+    ra_deg: float, dec_deg: float, size_px: int = 128, pixel_scale_arcsec: float = 0.396
+) -> WCS:
+    w = WCS(naxis=2)
+    w.wcs.crpix = [(size_px + 1) / 2.0, (size_px + 1) / 2.0]
+    w.wcs.crval = [ra_deg, dec_deg]
+    cdelt = pixel_scale_arcsec / 3600.0
+    w.wcs.cdelt = [-cdelt, cdelt]
+    w.wcs.ctype = ["RA---TAN", "DEC--TAN"]
+    w.wcs.cunit = ["deg", "deg"]
+    return w
+\end{lstlisting}
+Why is \texttt{cdelt = [-cdelt, cdelt]} negative on the $x$-axis? Because in FITS 1-indexed coordinates, North is up ($+\text{Dec}$ as $y$ increases) and East is \emph{left} ($+\text{RA}$ as $x$ \emph{decreases}), matching how you look outward at the celestial sphere from Earth! And setting \texttt{crpix = [(size\_px + 1) / 2.0, ...]} places $(\alpha_0, \delta_0)$ at the exact geometric center of an even-sized $100\times 100$ cutout ($50.5, 50.5$).
 
 \begin{figure}[H]
 \centering
@@ -71,6 +99,24 @@ Look closely at the numbers in \texttt{configs/default.yaml}:
 
 Why $1.584''/\text{px}$ instead of native $1.500''/\text{px}$? Because $1.584 / 0.396 = \mathbf{4.0000}$ (an exact integer!), whereas $1.500 / 0.396 = 3.7878\dots$! Having an exact $4\times$ ratio means every $1$ LR pixel corresponds to an exact $4 \times 4$ block of $16$ HR pixels. Our differentiable forward operator can downsample from $100\times 100$ to $25\times 25$ using a clean, exact $4\times 4$ sum-pool with zero fractional-pixel interpolation errors!
 
+\subsection*{Code Under the Hood: Creating Exact $100\times 100$ and $25\times 25$ Grids (\texttt{src/wcs\_aligner.py})}
+\begin{lstlisting}[title={\texttt{src/wcs\_aligner.py} (lines 118--140) --- Co-aligned HR and 4x LR WCS grids}]
+target_wcs = build_common_target_wcs(
+    ra, dec, size_px=cutout_size_px, pixel_scale_arcsec=pixel_scale_arcsec
+)  # 100x100 @ 0.396"/px -> 39.60" FOV
+target_shape = (cutout_size_px, cutout_size_px)
+
+sdr_aligned, sdr_fp = reproj_fn((sdr_sub, sdr_wcs), target_wcs, shape_out=target_shape)
+fuv_aligned, fuv_fp = reproj_fn((fuv_sub, fuv_wcs), target_wcs, shape_out=target_shape)
+
+coarse_size = cutout_size_px // 4  # 25x25 @ 1.584"/px -> exact same 39.60" FOV
+coarse_wcs = build_common_target_wcs(
+    ra, dec, size_px=coarse_size, pixel_scale_arcsec=pixel_scale_arcsec * 4.0
+)
+fuv_coarse, coarse_fp = reproj_fn((fuv_sub, fuv_wcs), coarse_wcs, shape_out=(coarse_size, coarse_size))
+\end{lstlisting}
+Notice how \texttt{target\_wcs} and \texttt{coarse\_wcs} share the exact same sky center \texttt{(ra, dec)} and exact same angular width ($100 \times 0.396'' = 25 \times 1.584'' = 39.60''$), guaranteeing pixel-center alignment across the $4\times$ resolution jump.
+
 \section{Surface Brightness vs.\ Total Flux: The Reprojection Trap}
 
 Now comes the single most important conservation law in astronomical image processing. Suppose a galaxy emits $F_{\text{total}} = 100\text{ cps}$ inside a $4\times 4$ block of fine pixels. When you reproject an image from a coarse pixel size $\Delta\theta_{\text{in}}$ to a finer pixel size $\Delta\theta_{\text{out}}$ using bilinear or bicubic interpolation (\texttt{reproject\_interp}), the interpolator preserves \textbf{pixel value (surface brightness per pixel)}---NOT total integrated flux!
@@ -88,6 +134,37 @@ In \texttt{src/wcs\_aligner.py}, KINETIC goes one step further than just multipl
   I_{\text{out}} \;\longleftarrow\; I_{\text{out}} \times \frac{\sum_{(i,j)\in\Omega_{\text{in}}} I_{\text{in}}(i,j)}{\sum_{(u,v)\in\Omega_{\text{out}}} I_{\text{out}}(u,v)},
 \]
 where $\Omega_{\text{in}}$ and $\Omega_{\text{out}}$ are the exact overlapping valid sky footprints (ignoring any NaN pixels outside the input frame). This guarantees that the total integrated counts-per-second in the $100\times 100$ HR initialization (\texttt{fuv\_hr\_init}) and the $25\times 25$ LR target (\texttt{fuv\_lr\_obs}) match the native GALEX FITS measurement to machine precision.
+
+\subsection*{Code Under the Hood: Footprint-Masked Rescaling \& Tri-Band Saving (\texttt{src/wcs\_aligner.py})}
+\begin{lstlisting}[title={\texttt{src/wcs\_aligner.py} (lines 63--84 \& 141--173) --- Flux-conserving rescale and NPZ export}]
+def _flux_conserving_rescale(
+    image: np.ndarray, footprint: np.ndarray, native_flux: float
+) -> np.ndarray:
+    valid_mask = footprint > 0.5
+    if not valid_mask.any():
+        return image
+    aligned_flux = float(np.sum(image[valid_mask]))
+    if abs(aligned_flux) < 1e-12 or abs(native_flux) < 1e-12:
+        return image
+    return image * (native_flux / aligned_flux)
+
+# Apply independently to HR FUV, LR FUV, and HR NUV (5.3" UV-support guide)
+fuv_aligned = _flux_conserving_rescale(fuv_aligned, fuv_fp, native_fuv_flux)
+fuv_coarse  = _flux_conserving_rescale(fuv_coarse, coarse_fp, native_fuv_flux)
+nuv_aligned = _flux_conserving_rescale(nuv_aligned, nuv_fp, native_nuv_flux)
+
+np.savez_compressed(
+    npz_path,
+    fuv_hr_init=fuv_aligned.astype(np.float32),
+    fuv_lr_obs=fuv_coarse.astype(np.float32),
+    nuv_hr_init=nuv_aligned.astype(np.float32),
+    sdr_hr=sdr_aligned.astype(np.float32),
+    fuv_footprint=fuv_fp.astype(np.float32),
+    sdr_footprint=sdr_fp.astype(np.float32),
+    fuv_noise_std=np.float32(fuv_std), nuv_noise_std=np.float32(nuv_std),
+)
+\end{lstlisting}
+Why check \texttt{footprint > 0.5}? If a reprojected corner falls partially outside the native sensor coverage, \texttt{reproject} sets \texttt{footprint} near $0$. Summing only inside \texttt{valid\_mask} (\texttt{BUG-2} fix) prevents out-of-footprint zeros from corrupting the flux normalization ratio!
 
 \begin{toybox}[Work It Out By Hand: Flux Conservation Across a $2\times$ Grid Rescale]
 Suppose a $2\times 2$ coarse GALEX patch (pixel scale $2.0''/\text{px}$) has the following flux values (in cps):

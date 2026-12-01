@@ -10,6 +10,24 @@ One of the most common sins in modern scientific machine learning is comparing a
 
 Let us understand \emph{why} Bicubic fails so badly on physical structure, and \emph{how} Richardson--Lucy works so intuitively that you can execute it by hand on a napkin.
 
+\subsection*{Code Under the Hood: Apples-to-Apples Classical Benchmark Harness (\texttt{src/train.py})}
+Before looking at a single neural network prediction, \texttt{evaluate\_test\_suite} runs both classical baselines on the exact same held-out test inputs and the exact same Moffat PSF operator:
+\begin{lstlisting}[title={\texttt{src/train.py} (lines 245--256) --- Real-data baseline comparison}]
+pred_tri, std_d4 = model.predict_with_d4_uncertainty(fuv_init, sdr_norm, nuv_norm)
+real_preds = {
+    "Bicubic Upsampling": bicubic_upsample_flux_conserving(
+        fuv_lr, scale_factor=forward_op.downsample_factor
+    ),
+    "Richardson-Lucy (15 iter)": richardson_lucy_deconvolve(
+        fuv_init, forward_op, n_iter=15
+    ),
+    "KINETIC (No-Guide)": model(fuv_init, zero_guide, zero_guide),
+    "KINETIC (SDSS-Only)": model(fuv_init, sdr_norm, zero_guide),
+    "KINETIC (SDSS+NUV Tri-Band)": pred_tri,
+}
+\end{lstlisting}
+Putting all five methods inside one shared loop guarantees identical preprocessing, identical radial apertures, and zero cherry-picking.
+
 \section{Why Bicubic Interpolation Cannot Deconvolve}
 
 Bicubic interpolation is purely geometric: it fits smooth curves between neighboring pixels to fill in the $4\times$ finer grid. It knows \textbf{nothing} about the $4.2''$ Moffat PSF!
@@ -17,6 +35,23 @@ Bicubic interpolation is purely geometric: it fits smooth curves between neighbo
   \item Look at our real 24-galaxy test results: Bicubic achieves a tiny $0.145\%$ Global Flux Error (simply because we rescale its sum), \emph{but} its Outskirt ($4''$--$16''$) Flux Error is a massive \textbf{22.879\%}, its peak intensity actually \emph{drops} to \textbf{0.79$\times$}, its half-light radius sharpening is \textbf{$-1.76\%$ (it made the galaxies blurrier!)}, and on the Synthetic Wald Protocol its $R_e$ structural error is \textbf{59.86\%}!
 \end{itemize}
 In short: Bicubic gives you a larger, smoother blur. It never puts a single scattered photon back where it belongs.
+
+\subsection*{Code Under the Hood: Flux-Conserving Bicubic Upsampling (\texttt{src/baselines.py})}
+\begin{lstlisting}[title={\texttt{src/baselines.py} (lines 16--36) --- Geometric upsampling with flux conservation}]
+def bicubic_upsample_flux_conserving(
+    img_lr: torch.Tensor, scale_factor: int = 4
+) -> torch.Tensor:
+    hr = F.interpolate(
+        img_lr, scale_factor=scale_factor, mode="bicubic", align_corners=False
+    ) / float(scale_factor * scale_factor)
+    hr = torch.clamp(hr, min=0.0)
+    # Rescale to strictly conserve total positive LR flux after positivity clamp
+    lr_pos_sum = torch.clamp(img_lr, min=0.0).sum(dim=(1, 2, 3), keepdim=True)
+    hr_sum = hr.sum(dim=(1, 2, 3), keepdim=True)
+    hr = hr * (lr_pos_sum / torch.clamp(hr_sum, min=1e-12))
+    return hr
+\end{lstlisting}
+Notice why even a ``good'' Bicubic baseline needs careful physics code: (1) we divide by \texttt{scale\_factor * scale\_factor = 16} so each $4\times 4$ HR block integrates to the original LR pixel flux, and (2) because cubic polynomials ring slightly negative near sharp edges, we clamp negative overshoots to zero and rescale so Bicubic gets full credit for total flux conservation ($0.145\%$ Global FE) without hiding its geometric blur!
 
 \section{Richardson--Lucy Deconvolution Derived Intuitively}
 
@@ -44,6 +79,31 @@ Notice two magical physical properties built automatically into that single equa
   \item \textbf{Strict Non-Negativity:} If $Y \ge 0$, $H \ge 0$, and you start with $X^{(0)} > 0$, then every ratio and product is strictly positive---RL can \emph{never} create unphysical negative light!
   \item \textbf{Automatic Flux Conservation:} Because $\sum H = 1$, away from image borders every RL iteration conserves total integrated flux $\sum X^{(t+1)} \approx \sum Y$! (In fact, RL is mathematically the exact Expectation-Maximization algorithm maximizing the \textbf{Poisson log-likelihood} of the observed photon counts!)
 \end{enumerate}
+
+\subsection*{Code Under the Hood: Iterative Richardson--Lucy (\texttt{src/baselines.py})}
+\begin{lstlisting}[title={\texttt{src/baselines.py} (lines 39--63) --- Exact Moffat Richardson-Lucy deconvolution}]
+def richardson_lucy_deconvolve(
+    img_hr_init: torch.Tensor,
+    forward_op: DifferentiablePSFForwardOperator,
+    n_iter: int = 15,
+    eps: float = 1e-8,
+) -> torch.Tensor:
+    obs = torch.clamp(img_hr_init, min=0.0)
+    est = torch.clamp(obs.clone(), min=eps)
+    k = forward_op.psf_kernel.to(obs.device, dtype=obs.dtype)
+    k_flip = torch.flip(k, dims=[2, 3])
+    pad = forward_op.pad
+
+    for _ in range(n_iter):
+        blurred = forward_op.convolve_hr(est).clamp(min=eps)
+        ratio = obs / blurred
+        padded_ratio = F.pad(ratio, (pad, pad, pad, pad), mode="reflect")
+        correction = F.conv2d(padded_ratio, k_flip)
+        est = est * correction
+
+    return torch.clamp(est, min=0.0)
+\end{lstlisting}
+Every single line of \texttt{richardson\_lucy\_deconvolve} corresponds 1-to-1 with the equation above: \texttt{blurred} computes $H \ast X^{(t)}$, \texttt{ratio} computes $Y / \hat{Y}^{(t)}$, \texttt{k\_flip = torch.flip(k, dims=[2, 3])} forms the exact spatial adjoint $H^{\top}$, \texttt{F.conv2d(padded\_ratio, k\_flip)} back-projects the correction, and \texttt{est = est * correction} performs the multiplicative Poisson EM update!
 
 \begin{toybox}[Work It Out By Hand: 1 Iteration of Richardson--Lucy on a 1D Toy Galaxy]
 Imagine a tiny 1D sky with 5 pixels, where a true pinpoint galaxy at the center has brightness $X_{\text{true}} = [0,\ 0,\ 100,\ 0,\ 0]$. Our 1D telescope blurs it with $H = [0.25,\ 0.50,\ 0.25]$ (symmetric, so $H^{\top} = H$), producing the observed blurry galaxy:
@@ -114,6 +174,28 @@ That semi-convergence curve explains our real 24-galaxy benchmark numbers comple
   \item \textbf{RL (15 iter)} crushes Bicubic (Wald GT PSNR jumps from $30.28 \rightarrow 35.56\text{ dB}$, Wald $R_e$ error drops from $59.86\% \rightarrow 5.57\%$).
   \item \textbf{Yet pure RL still leaves $6.332\%$ Outskirt ($4''$--$16''$) Flux Error} and cannot use the sharp $1.3''$ SDSS $r$-band morphology to separate true spiral arms from Poisson noise spikes!
 \end{itemize}
+
+\subsection*{Code Under the Hood: Stopping RL at the Semi-Convergence Sweet Spot}
+Instead of running RL until noise explodes, \texttt{configs/default.yaml} sets \texttt{rl\_steps: 12}, stopping right at the semi-convergence sweet spot inside \texttt{KineticNet.\_unrolled\_rl\_deconv} (\texttt{src/model.py}):
+\begin{lstlisting}[title={\texttt{configs/default.yaml} (line 34) \& \texttt{src/model.py} (lines 123--134) --- Early-stopped RL warm start}]
+# configs/default.yaml
+model:
+  rl_steps: 12   # Stop at semi-convergence sweet spot before Poisson noise explodes
+
+# src/model.py
+def _unrolled_rl_deconv(self, uv_pos: torch.Tensor) -> torch.Tensor:
+    if self.rl_steps <= 0:
+        return uv_pos
+    p = self.psf_pad
+    est = torch.clamp(uv_pos, min=1e-8)
+    for _ in range(self.rl_steps):
+        blurred = F.conv2d(F.pad(est, (p, p, p, p), mode="reflect"), self.psf_kernel).clamp(min=1e-8)
+        ratio = uv_pos / blurred
+        corr = F.conv2d(F.pad(ratio, (p, p, p, p), mode="reflect"), self.psf_kernel_flip)
+        est = est * corr
+    return torch.clamp(est, min=0.0)
+\end{lstlisting}
+We stop RL at $12$ steps before mothballing sets in, and hand \texttt{est} directly to our learned Tri-Band U-Net!
 
 \begin{eobox}[Earth Observation Twin: Classical Pan-Sharpening (Brovey, IHS, Gram--Schmidt)]
 In remote sensing, classical non-AI pan-sharpening methods (Brovey transform, Intensity-Hue-Saturation, Gram--Schmidt) play the exact same role as Bicubic and Richardson--Lucy. They are fast, transparent, and hard to beat on simple metrics---which is why any serious EO AI paper must benchmark against them honestly. Just like pure RL amplifies Poisson noise and lacks cross-band regularization, classical pan-sharpening suffers from spectral distortion whenever a panchromatic edge (like a shadow or tin roof) does not exist in the thermal or SWIR band!

@@ -13,6 +13,30 @@ How on earth can a real galaxy made of billions of blazing hot stars have \emph{
 
 No. The neural network was completely innocent. The culprit was a single, innocent-looking line of classical astronomy preprocessing code written for optical CCDs---and run blindly on a space-based ultraviolet \textbf{photon-counting detector}.
 
+\subsection*{Code Under the Hood: Auditing Raw FITS Headers First (\texttt{src/fits\_inspector.py})}
+Before any image enters the pipeline, \texttt{extract\_header\_metadata} opens the raw FITS file and records its pixel dimensions, angular pixel scale, units, and exposure time (\texttt{EXPTIME}). That single audit step lets us verify zero \texttt{EXPTIME == 0} frames and spot short-exposure frames like \texttt{gal\_007} ($351\text{ s}$) and \texttt{gal\_076} ($109\text{ s}$) immediately:
+\begin{lstlisting}[title={\texttt{src/fits\_inspector.py} (lines 27--49) --- FITS header and exposure audit}]
+def extract_header_metadata(fits_path: str) -> Dict:
+    with fits.open(fits_path, memmap=False) as hdul:
+        hdu = hdul[0] if hdul[0].data is not None else hdul[1]
+        hdr = hdu.header
+        data = np.squeeze(np.asarray(hdu.data, dtype=np.float64))
+        wcs = WCS(hdr, naxis=2)
+        scales_deg = proj_plane_pixel_scales(wcs)
+        scale_arcsec = float(np.mean(scales_deg) * 3600.0)
+        finite_mask = np.isfinite(data)
+        nan_frac = float(1.0 - np.mean(finite_mask))
+        valid_data = data[finite_mask] if np.any(finite_mask) else np.array([0.0])
+        return {"naxis1": int(data.shape[-1]),
+                "naxis2": int(data.shape[-2]),
+                "pixel_scale_arcsec": round(scale_arcsec, 5),
+                "bunit": str(hdr.get("BUNIT", "UNKNOWN")).strip(),
+                "exptime": float(hdr.get("EXPTIME", np.nan)),
+                "nan_frac": round(nan_frac, 4),
+                "total_sum": float(np.sum(valid_data))}
+\end{lstlisting}
+Notice two subtle engineering details: (1) \texttt{hdul[0] if hdul[0].data is not None else hdul[1]} handles compressed or multi-extension FITS files safely, and (2) \texttt{np.squeeze(...)} drops any degenerate $1$-element wavelength/Stokes axes so \texttt{WCS(hdr, naxis=2)} always stays strictly 2D.
+
 \section{Two Completely Different Ways to Catch Light: CCD vs.\ MCP}
 
 Before touching a single line of AI, a physicist must ask: \emph{How did the numbers inside this FITS file actually get created by the hardware?}
@@ -32,6 +56,23 @@ Imagine laying a $10 \times 10$ grid of empty cups on your roof for 5 minutes.
 \end{itemize}
 Now ask yourself: \emph{What happens if a well-meaning programmer writes \texttt{valid = cups[cups != 0]} to ``ignore empty border pixels'' before computing the sky median?} You just threw away the 90 empty cups! Every remaining cup has $\ge 1$ hailstone, so your ``sky estimate'' jumps from $0.11$ to \textbf{$1.00$ hailstone per cup}---nearly \textbf{10$\times$ too high}!
 \end{plainbox}
+
+\subsection*{Code Under the Hood: Detector-Aware Branching (\texttt{src/wcs\_aligner.py})}
+Because GALEX (MCP) and SDSS (CCD) obey different hardware physics, \texttt{align\_and\_preprocess\_all} passes an explicit \texttt{photon\_counting} flag for each sensor instead of treating every FITS cutout identically:
+\begin{lstlisting}[title={\texttt{src/wcs\_aligner.py} (lines 108--113 \& 145--147) --- Detector-specific sky calls}]
+# GALEX FUV & NUV (photon-counting MCP): keep zero-photon sky pixels, use sigma-clipped mean
+fuv_sub, fuv_sky, fuv_std = subtract_border_sky(
+    fuv_raw, border_width=6, sigma=sky_sigma, photon_counting=True
+)
+nuv_sub, nuv_sky, nuv_std = subtract_border_sky(
+    nuv_raw, border_width=6, sigma=sky_sigma, photon_counting=True
+)
+# SDSS r-band (ground-based CCD): continuous sky airglow, use sigma-clipped median
+sdr_sub, sdr_sky, sdr_std = subtract_border_sky(
+    sdr_raw, border_width=16, sigma=sky_sigma, photon_counting=False
+)
+\end{lstlisting}
+Why \texttt{border\_width=6} for GALEX ($27\times 27$) and \texttt{border\_width=16} for SDSS ($102\times 102$)? Because $6 \times 1.5'' = 9.0''$ and $16 \times 0.396'' = 6.3''$ both sample an outer sky frame cleanly outside the galaxy core while remaining safe against clipping!
 
 \section{Poisson Statistics and the \texttt{gal\_007} Catastrophe}
 
@@ -61,15 +102,36 @@ On \texttt{gal\_007} ($351\text{ s}$, $89.3\%$ zero-photon sky), filtering out \
 Subtracting $1$ full photon/pixel from a frame where $89.3\%$ of pixels were $0$ drove the entire outer disk deeply negative, producing \textbf{50.5\% flux error} and \textbf{8.39 dB PSNR} on \texttt{gal\_007}!
 
 \textbf{The Exact Physics Fix (\texttt{photon\_counting=True}):}
-Never discard exact zeros on a photon-counting detector! Instead, keep \emph{all} finite border pixels (including zeros) and compute the \textbf{3-$\sigma$ sigma-clipped mean}:
-\begin{lstlisting}[language=Python]
-# POISSON-SAFE SKY ESTIMATION (src/wcs_aligner.py)
-# Keep all finite border pixels (including 0-photon sky!) and take sigma-clipped mean
-valid = border_pixels[np.isfinite(border_pixels)]
-# Iteratively clip > 3-sigma outlier stars/companions, then take np.mean(valid)
-\end{lstlisting}
-Why \textbf{mean} instead of \textbf{median}? Because when $89.3\%$ of pixels are $0$, the median of all pixels is exact $0.0$ (under-subtracting the real background!), whereas the Poisson sample mean $\bar{k} = \frac{1}{N}\sum_{i=1}^N k_i$ is the \textbf{exact unbiased maximum-likelihood estimator} of the true rate $\mu$!
+Never discard exact zeros on a photon-counting detector! Instead, keep \emph{all} finite border pixels (including zeros) and compute the \textbf{3-$\sigma$ sigma-clipped mean} via the full production implementation below:
+\begin{lstlisting}[title={\texttt{src/wcs\_aligner.py} (lines 11--40) --- Exact Poisson-safe sky estimator}]
+def subtract_border_sky(
+    image: np.ndarray,
+    border_width: int = 8,
+    sigma: float = 3.0,
+    photon_counting: bool = False,
+) -> Tuple[np.ndarray, float, float]:
+    raw = np.asarray(image, dtype=np.float64)
+    finite_mask = np.isfinite(raw)
+    clean = np.nan_to_num(raw, nan=0.0, posinf=0.0, neginf=0.0)
+    h, w = clean.shape
+    bw = max(2, min(border_width, h // 6, w // 6))
 
+    border_mask = np.ones((h, w), dtype=bool)
+    border_mask[bw : h - bw, bw : w - bw] = False
+    valid_border = clean[border_mask & finite_mask]
+    if valid_border.size < 10:
+        valid_border = clean[border_mask]
+
+    mean_sky, median_sky, std_sky = sigma_clipped_stats(valid_border, sigma=sigma, maxiters=5)
+    sky_est = float(mean_sky) if photon_counting else float(median_sky)
+    return clean - sky_est, sky_est, float(std_sky)
+\end{lstlisting}
+Walk through the key lines:
+\begin{itemize}[leftmargin=1.2em]
+  \item \textbf{Lines 8--15:} Build a hollow picture-frame mask (\texttt{border\_mask}) excluding the central galaxy, and filter \emph{only} non-finite \texttt{NaN}/\texttt{Inf} entries via \texttt{finite\_mask}---never removing \texttt{0.0}!
+  \item \textbf{Line 19:} \texttt{sigma\_clipped\_stats(..., sigma=3.0, maxiters=5)} iteratively rejects any companion galaxy or foreground UV star sitting in the border frame.
+  \item \textbf{Line 20:} Returns \texttt{mean\_sky} for MCP detectors (where $\bar{k}$ is the unbiased Poisson rate MLE) and \texttt{median\_sky} for CCDs (robust against skewed faint halos).
+\end{itemize}
 After switching to the sigma-clipped mean across all finite border pixels, negative-flux frames across the entire 193-galaxy catalog dropped to \textbf{0 / 193}.
 \end{pitfallbox}
 

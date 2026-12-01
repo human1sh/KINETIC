@@ -12,6 +12,26 @@ If you feed raw linear flux directly into a convolutional neural network:
 
 So why not just take $\log(I)$? Because in real sky-subtracted images, background pixels sit right at $I = 0$ (or tiny positive noise), where $\log(0) = -\infty$ explodes!
 
+\subsection*{Code Under the Hood: Preparing Stretched Guide Tensors (\texttt{src/dataset.py})}
+Before a galaxy ever reaches the GPU or CPU model, \texttt{KineticMultiModalDataset.\_\_getitem\_\_} compresses the $1{,}000\times$ dynamic range of both the SDSS $r$-band optical guide and the GALEX NUV UV-activity guide using $\operatorname{asinh}$:
+\begin{lstlisting}[title={\texttt{src/dataset.py} (lines 146--161) --- Luptitude guide normalization}]
+sdr_scale = max(float(np.percentile(np.abs(sdr_hr_patch), 99.0)), 1e-6)
+sdr_norm = np.arcsinh(sdr_hr_patch / sdr_scale)
+
+nuv_pos = np.maximum(nuv_hr_patch, 0.0)
+nuv_scale = max(float(np.percentile(nuv_pos, 99.0)), 1e-6)
+nuv_norm = np.arcsinh(nuv_pos / (0.1 * nuv_scale)) / np.arcsinh(10.0)
+
+return {
+    "fuv_hr_init": torch.from_numpy(fuv_hr_patch).unsqueeze(0).float(),
+    "fuv_lr_obs":  torch.from_numpy(fuv_lr_patch).unsqueeze(0).float(),
+    "nuv_hr_norm": torch.from_numpy(nuv_norm).unsqueeze(0).float(),
+    "sdr_hr_raw":  torch.from_numpy(sdr_hr_patch).unsqueeze(0).float(),
+    "sdr_hr_norm": torch.from_numpy(sdr_norm).unsqueeze(0).float(),
+}
+\end{lstlisting}
+Notice a subtle physical detail: \texttt{fuv\_hr\_init} and \texttt{fuv\_lr\_obs} stay strictly in **raw linear CPS units** inside the dataset (so flux conservation is never distorted), while \texttt{sdr\_hr\_norm} and \texttt{nuv\_hr\_norm} are stretched into smooth $\mathcal{O}(1)$ guide channels! Using the 99th percentile instead of \texttt{max()} protects SDSS scaling against a single bright foreground star in the corner.
+
 \section{Luptitudes: Astronomy's Brilliant Invertible $\operatorname{asinh}$ Stretch}
 
 In 1999, SDSS astronomers Robert Lupton, James Gunn, and Alexander Szalay solved this exact problem with a function so beloved in astrophysics that it was nicknamed the \textbf{Luptitude}: the \textbf{inverse hyperbolic sine ($\operatorname{asinh}$)}!
@@ -30,7 +50,30 @@ Look at its two miraculous regimes:
   \]
 \end{enumerate}
 
-At the peak pixel ($x = \text{peak}$, so $x/s = 1/0.05 = 20$), $\operatorname{asinh}(20) = \ln(20 + \sqrt{401}) \approx \mathbf{3.6888795}$---which is the exact magic normalization constant \texttt{u\_in / 3.6888795} you see in \texttt{src/model.py} (line 145), scaling every galaxy's input cleanly into $[0, 1]$!
+At the peak pixel ($x = \text{peak}$, so $x/s = 1/0.05 = 20$), $\operatorname{asinh}(20) = \ln(20 + \sqrt{401}) \approx \mathbf{3.6888795}$---which is the exact magic normalization constant \texttt{u\_in / 3.6888795} you see in \texttt{src/model.py}, scaling every galaxy's input cleanly into $[0, 1]$!
+
+\subsection*{Code Under the Hood: Invertible Luptitude Forward \& Inverse (\texttt{src/model.py})}
+\begin{lstlisting}[title={\texttt{src/model.py} (lines 104--106, 151--158 \& 177--184) --- Invertible asinh/sinh residual}]
+# Zero-initialized output layer -> starts at exact identity around RL warm start
+self.out_conv = nn.Conv2d(base_ch, 1, kernel_size=1)
+nn.init.zeros_(self.out_conv.weight)
+nn.init.zeros_(self.out_conv.bias)
+
+# Forward Luptitude stretch (Stage 2 entry)
+scale = torch.clamp(uv_rl.amax(dim=(2, 3), keepdim=True), min=1e-6)
+softening = 0.05 * scale
+x_ratio = uv_rl / softening
+u_in = torch.log(x_ratio + torch.sqrt(x_ratio * x_ratio + 1.0)) # exact asinh(x_ratio)
+uv_enc_in = u_in / 3.6888795
+
+# Bounded Luptitude residual + exact inverse back to linear physical CPS units
+delta_u = 0.45 * torch.tanh(self.out_conv(d1))
+u_out = u_in + delta_u
+if self.use_positivity_head:
+    u_out = torch.clamp(u_out, min=0.0)
+pred_physical = softening * (0.5 * (torch.exp(u_out) - torch.exp(-u_out))) # exact sinh
+\end{lstlisting}
+Because \texttt{scale} is carried along outside the U-Net and multiplied right back into \texttt{pred\_physical}, the neural network enjoys scale-invariant $\mathcal{O}(1)$ internal features while returning exact physical CPS flux!
 
 \begin{pitfallbox}[Watch Out! Real Mistake We Caught: The v2 Linear \texttt{0.35*tanh} Collapse]
 In our prototype \textbf{v2}, we tried predicting a bounded multiplicative linear residual $x_{\text{pred}} = x_{\text{init}} \cdot (1 + 0.35\tanh(\Delta))$. That looked safe on paper, \emph{but it caused a near-identity collapse!} Why? Because a sharp galaxy core needs to jump $2.5\times$--$3.0\times$ higher than its blurred initial value, whereas $+0.35$ capped the maximum boost at $1.35\times$! The model could barely sharpen ($\Delta R_e = +3.75\%$, Wald PSNR stuck at $30.01\text{ dB}$).
@@ -80,6 +123,57 @@ KINETIC implements this as a \textbf{Tri-Band Dual-Branch Architecture} (\texttt
   \]
   Because $\gamma$ is centered at $1.0$, tightly bounded, and conditioned on \emph{both} SDSS edges and NUV activity, the SPADE modulator acts like a \textbf{smart UV-gated stencil}---sharpening FUV edges along genuine star-forming arms while physically unable to blast fake UV light into a quenched red bulge!
 \end{enumerate}
+
+\subsection*{Code Under the Hood: Building Blocks of the Tri-Band Dual-Branch U-Net (\texttt{src/model.py})}
+\begin{lstlisting}[title={\texttt{src/model.py} (lines 8--45 \& 108--122) --- ConvBlock, SPADE Modulator, and 4-Ch Guide}]
+class ConvBlock(nn.Module):
+    def __init__(self, in_ch: int, out_ch: int):
+        super().__init__()
+        self.net = nn.Sequential(
+            nn.Conv2d(in_ch, out_ch, kernel_size=3, padding=1, bias=False),
+            nn.GroupNorm(num_groups=min(8, out_ch), num_channels=out_ch),
+            nn.SiLU(inplace=True),
+            nn.Conv2d(out_ch, out_ch, kernel_size=3, padding=1, bias=False),
+            nn.GroupNorm(num_groups=min(8, out_ch), num_channels=out_ch),
+            nn.SiLU(inplace=True),
+        )
+    def forward(self, x: torch.Tensor) -> torch.Tensor:
+        return self.net(x)
+
+class OpticalSpatialModulator(nn.Module):
+    def __init__(self, uv_ch: int, guide_ch: int):
+        super().__init__()
+        self.proj = nn.Sequential(nn.Conv2d(guide_ch, uv_ch, kernel_size=3, padding=1), nn.SiLU(inplace=True))
+        self.to_gamma = nn.Conv2d(uv_ch, uv_ch, kernel_size=1)
+        self.to_beta = nn.Conv2d(uv_ch, uv_ch, kernel_size=1)
+    def forward(self, uv_feat: torch.Tensor, guide_feat: torch.Tensor) -> torch.Tensor:
+        g = self.proj(guide_feat)
+        gamma = 1.0 + 0.5 * torch.tanh(self.to_gamma(g))
+        beta = 0.25 * torch.tanh(self.to_beta(g))
+        return uv_feat * gamma + beta
+
+# Inside KineticNet: 4-channel stack [sdr_norm, dx(sdr), dy(sdr), nuv_norm]
+def _extract_guide_stack(self, sdr_norm: torch.Tensor, nuv_norm: Optional[torch.Tensor] = None) -> torch.Tensor:
+    padded = F.pad(sdr_norm, (1, 1, 1, 1), mode="reflect")
+    gx = F.conv2d(padded, self.sobel_x)
+    gy = F.conv2d(padded, self.sobel_y)
+    if nuv_norm is None:
+        nuv_norm = torch.zeros_like(sdr_norm)
+    return torch.cat([sdr_norm, gx, gy, nuv_norm], dim=1)
+\end{lstlisting}
+And here is how the encoder--decoder U-Net wires all three spatial scales together (\texttt{src/model.py}, lines 160--172):
+\begin{lstlisting}[title={\texttt{src/model.py} (lines 160--172) --- Multi-scale SPADE encoder and decoder}]
+g1 = self.guide_enc1(guide_in)
+u1 = self.mod1(self.uv_enc1(uv_enc_in), g1)          # Full 100x100 (0.396"/px)
+g2 = self.guide_enc2(F.avg_pool2d(g1, 2))
+u2 = self.mod2(self.uv_enc2(F.avg_pool2d(u1, 2)), g2) # 50x50 (0.792"/px)
+g3 = self.guide_enc3(F.avg_pool2d(g2, 2))
+u3 = self.mod3(self.uv_enc3(F.avg_pool2d(u2, 2)), g3) # 25x25 (1.584"/px)
+b  = self.bottleneck(u3)
+d2 = self.dec2(torch.cat([self.up2(b), u2], dim=1))
+d1 = self.dec1(torch.cat([self.up1(d2), u1], dim=1))
+\end{lstlisting}
+Look at those resolutions: scale 1 operates at SDSS native resolution ($100\times 100$), scale 2 at $2\times$ ($50\times 50$), and scale 3 at GALEX LR resolution ($25\times 25$)---passing skip connections across every scale so fine structure is never lost in the bottleneck!
 
 \begin{figure}[H]
 \centering

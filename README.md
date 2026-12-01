@@ -28,8 +28,8 @@ During my DST-SERB research on GALEX UV + SDSS optical galaxies at IIA Bengaluru
   - **ORT FP32 (`5.00 MB`):** `159.1 ms` (`6.3 FPS`), `0.0000%` flux drift, `1.21e-07` max abs diff vs. PyTorch (**ACCEPTED**).
   - **ORT INT8 (`1.53 MB`, `3.27×` smaller):** **`141.8 ms` (`7.1 FPS`)**, `0.0001%` flux drift, `+0.02 dB` PSNR drift (**ACCEPTED**).
 - **Reports:** Read the plain-language summary in [REPORT_SIMPLE.md](outputs/reports/REPORT_SIMPLE.md) and the full methodological ablation & failure-mode audit in [REPORT_TECHNICAL.md](outputs/reports/REPORT_TECHNICAL.md).
-- **Learning Guides (`145` pages total, v2.0 Tri-Band Release, all `7` chronological figures embedded):**
-  - [KINETIC Feynman-Style Guide (77 pages, PDF)](docs/feynman_guide/KINETIC_Feynman_Guide.pdf) — Zero-jargon self-discovery guide from photon counting to Tri-Band ONNX edge deployment, calibrated AB surface brightness / $\Sigma_{\text{SFR}}$, radial `(FUV − r)` population discovery, EO twins, and `33` worked exercises.
+- **Learning Guides (`173` pages total, v2.0 Tri-Band Release, all `7` chronological figures embedded):**
+  - [KINETIC Feynman-Style Guide (105 pages, PDF)](docs/feynman_guide/KINETIC_Feynman_Guide.pdf) — Zero-jargon self-discovery guide from photon counting to Tri-Band ONNX edge deployment, calibrated AB surface brightness / $\Sigma_{\text{SFR}}$, radial `(FUV − r)` population discovery, EO twins, verbatim section-by-section code walkthroughs, and `33` worked exercises.
   - [KINETIC First-Principles Guide (68 pages, PDF)](docs/first_principles_guide/KINETIC_First_Principles_Guide.pdf) — Graduate-level derivations (Bregman Poisson KL, $D_4$ orbit UQ, Kennicutt & Evans $\Sigma_{\text{SFR}}$, flat-color invariance), formal proofs, full code walkthrough, and a `22`-question TRDDC/Pixxel/GalaxEye interview bank.
 
 ![KINETIC 4-Panel Restoration](outputs/figures/02_test_galaxies_restoration_panel.png)
@@ -87,7 +87,7 @@ make docs          # Recompile both LaTeX learning guides
 ├── configs/default.yaml              # Physics, model, and training configuration
 ├── data/                             # 193 paired GALEX FUV / NUV + SDSS r-band FITS & NPZ tensors
 ├── docs/
-│   ├── feynman_guide/                # 77-page Feynman-Style Guide v2.0 (.tex + compiled .pdf)
+│   ├── feynman_guide/                # 105-page Feynman-Style Guide v2.0 (.tex + compiled .pdf)
 │   └── first_principles_guide/       # 68-page First-Principles Mathematical Guide v2.0 (.tex + compiled .pdf)
 ├── src/
 │   ├── fits_inspector.py             # FITS pairing & header audit

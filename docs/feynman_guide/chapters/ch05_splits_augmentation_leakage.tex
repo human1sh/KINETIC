@@ -11,6 +11,29 @@ In machine learning for imaging, it is shockingly easy to fool yourself into thi
   \item \textbf{Automated \texttt{pytest} physics invariants} ($6/6$ tests passing on every code change).
 \end{enumerate}
 
+\subsection*{Code Under the Hood: Full-Galaxy Loading Without Boundary Artifacts (\texttt{src/dataset.py})}
+Notice how \texttt{KineticMultiModalDataset} caches the preprocessed \texttt{.npz} files in RAM at initialization and supports both random $64\times 64$ crops (\texttt{mode="real"}) and full $100\times 100$ D4-augmented galaxies (\texttt{mode="full\_galaxy\_aug"}):
+\begin{lstlisting}[title={\texttt{src/dataset.py} (lines 71--93) --- Zero-overhead RAM-cached multi-band dataset}]
+class KineticMultiModalDataset(Dataset):
+    def __init__(
+        self, npz_paths: List[str], mode: str = "real",
+        patch_size_px: int = 64, patches_per_galaxy: int = 12,
+        augment_d4: bool = True, seed: int = 42,
+    ):
+        self.npz_paths = npz_paths
+        self.mode = mode
+        self.patch_size = patch_size_px
+        self.patches_per_galaxy = patches_per_galaxy if mode in ("real", "full_galaxy_aug") else 1
+        self.augment_d4 = augment_d4 and (mode in ("real", "full_galaxy_aug"))
+        self.rng = np.random.default_rng(seed)
+
+        self.cache = []
+        for p in self.npz_paths:
+            with np.load(p) as data:
+                self.cache.append({k: data[k] for k in data.files})
+\end{lstlisting}
+Training on \texttt{mode="full\_galaxy\_aug"} lets the $31\times 31$ Moffat PSF kernel see the entire $39.60''$ galaxy and outer disk at once, eliminating crop-boundary reflection artifacts!
+
 \section{Why Patch-Level Splitting Is Cheating---And Why Mass Stratification Matters}
 
 Suppose you have 193 galaxies, and you chop each galaxy into 12 overlapping $64\times 64$ crops ($2{,}316$ patches total). If you randomly shuffle all $2{,}316$ patches and put $75\%$ in training and $12.5\%$ in testing, \textbf{almost every test galaxy also appeared in the training set}, just shifted by 8 pixels! The model memorizes that specific galaxy's star-formation knots and reports an artificially inflated PSNR. That silent disaster is called \textbf{data leakage}.
@@ -24,6 +47,39 @@ KINETIC strictly splits at the \textbf{galaxy level} (\texttt{create\_galaxy\_sp
 Zero galaxy IDs appear in more than one split (\texttt{len(tr \& te) == 0}).
 
 Even better: galaxies vary enormously in size, brightness, and morphology depending on their stellar mass ($\log M_\star / M_\odot$). If a blind random draw accidentally puts mostly bright, massive spirals in the test set and faint dwarfs in validation, your metrics will be noisy and unfair. Therefore, we sort our 193 galaxies into \textbf{stellar-mass quantile bins (\texttt{log\_mass})} and draw the $75\% / 12.5\% / 12.5\%$ split proportionally from \emph{every} mass bin. Every split is a fair miniature replica of the entire 193-galaxy universe!
+
+\subsection*{Code Under the Hood: Mass-Stratified Galaxy Splitting (\texttt{src/dataset.py})}
+\begin{lstlisting}[title={\texttt{src/dataset.py} (lines 8--36) --- Leak-free log\_mass stratified splits}]
+def create_galaxy_splits(
+    manifest_csv: str,
+    split_ratios: Tuple[float, float, float] = (0.75, 0.125, 0.125),
+    seed: int = 42,
+) -> Dict[str, List[str]]:
+    df = pd.read_csv(manifest_csv)
+    rng = np.random.default_rng(seed)
+
+    if "log_mass" in df.columns and df["log_mass"].notna().all():
+        sorted_df = df.sort_values("log_mass").reset_index(drop=True)
+        n_total = len(sorted_df)
+        n_val = max(1, int(round(n_total * split_ratios[1])))
+        n_test = max(1, int(round(n_total * split_ratios[2])))
+
+        step_eval = max(1, n_total // (n_val + n_test))
+        eval_indices = list(range(step_eval // 2, n_total, step_eval))[: (n_val + n_test)]
+        rng.shuffle(eval_indices)
+
+        val_set = set(eval_indices[:n_val])
+        test_set = set(eval_indices[n_val:])
+        train_set = set(range(n_total)) - val_set - test_set
+
+        paths = sorted_df["npz_path"].tolist()
+        return {
+            "train": [paths[i] for i in sorted(train_set)],
+            "val":   [paths[i] for i in sorted(val_set)],
+            "test":  [paths[i] for i in sorted(test_set)],
+        }
+\end{lstlisting}
+Notice how clean that striding trick is: after sorting by \texttt{log\_mass}, \texttt{range(step\_eval // 2, n\_total, step\_eval)} picks one evaluation galaxy uniformly out of every $\sim 4$-galaxy mass stratum, shuffles those strata between \texttt{val} and \texttt{test}, and puts all remaining galaxies in \texttt{train} with zero possibility of overlap.
 
 \begin{figure}[H]
 \centering
@@ -70,6 +126,27 @@ Instead, physics hands us a gorgeous, exact symmetry group: \textbf{the dihedral
 \]
 Every single element of $D_4$ simply permutes existing pixels with \textbf{zero interpolation}, \textbf{zero blur}, and \textbf{exact machine-precision flux conservation} ($\sum T(X) = \sum X$)! Crucially, we apply the \emph{exact same} $D_4$ transform simultaneously to \texttt{fuv\_hr\_init}, \texttt{fuv\_lr\_obs}, \texttt{sdr\_hr\_norm}, and \texttt{nuv\_hr\_norm} so all three bands remain mathematically co-registered on the exact $4\times$ grid.
 
+\subsection*{Code Under the Hood: Synchronized $D_4$ Symmetry Across All Bands (\texttt{src/dataset.py})}
+\begin{lstlisting}[title={\texttt{src/dataset.py} (lines 51--61 \& 137--144) --- Flux-preserving dihedral transforms}]
+def apply_d4_augmentation(arrays: List[np.ndarray], rng: np.random.Generator) -> List[np.ndarray]:
+    k = int(rng.integers(0, 4))
+    flip = bool(rng.integers(0, 2))
+    out = []
+    for arr in arrays:
+        a = np.rot90(arr, k=k)
+        if flip:
+            a = np.fliplr(a)
+        out.append(np.ascontiguousarray(a))
+    return out
+
+# Applied jointly to HR FUV, HR SDSS, HR NUV, and LR FUV with identical (k, flip):
+if self.augment_d4:
+    fuv_hr_patch, sdr_hr_patch, nuv_hr_patch, fuv_lr_patch = apply_d4_augmentation(
+        [fuv_hr_patch, sdr_hr_patch, nuv_hr_patch, fuv_lr_patch], self.rng
+    )
+\end{lstlisting}
+Why \texttt{np.ascontiguousarray(a)} on line 9? Because NumPy's \texttt{fliplr} returns a view with a negative memory stride, and \texttt{torch.from\_numpy} refuses negative-stride views! Copying into a contiguous buffer keeps the data loader fast and crash-free.
+
 \begin{toybox}[Work It Out By Hand: Verifying Exact Flux Conservation Under $D_4$]
 Take a $2\times 2$ toy galaxy patch:
 \[
@@ -96,6 +173,55 @@ Good scientific software does not rely on human memory to catch regressions. In 
   \item \texttt{test\_galaxy\_splits\_are\_leak\_free}: Confirms $\text{Train}\cap\text{Val} = \text{Train}\cap\text{Test} = \text{Val}\cap\text{Test} = \emptyset$ and $|\text{Train}| + |\text{Val}| + |\text{Test}| = 193$.
   \item \texttt{test\_uv\_optical\_radial\_diagnostics\_flat\_color\_invariance}: Verifies that when FUV and optical profiles have identical radial shape, the normalized sSFR proxy $R_{\text{UV/opt}}(r) \equiv 1.0$, fractional light excess $\Delta f(r) \equiv 0.0$, and radial color gradient $\Delta(\text{FUV}-r) \equiv 0.0$ identically!
 \end{enumerate}
+
+\subsection*{Code Under the Hood: Executable Physics Tests (\texttt{tests/test\_psf\_physics.py})}
+\begin{lstlisting}[title={\texttt{tests/test\_psf\_physics.py} (lines 18--88) --- Complete 6-test suite}]
+def test_psf_kernels_are_normalized() -> None:
+    g = build_gaussian_psf_kernel(fwhm_arcsec=4.2, pixel_scale_arcsec=0.396, kernel_size=31)
+    m = build_moffat_psf_kernel(fwhm_arcsec=4.2, beta=2.5, pixel_scale_arcsec=0.396, kernel_size=31)
+    assert torch.isclose(g.sum(), torch.tensor(1.0), atol=1e-5)
+    assert torch.isclose(m.sum(), torch.tensor(1.0), atol=1e-5)
+
+def test_forward_operator_conserves_total_flux() -> None:
+    op = DifferentiablePSFForwardOperator(downsample_factor=4, kernel_size=15)
+    hr = torch.zeros(1, 1, 64, 64)
+    hr[:, :, 24:40, 24:40] = 1.0
+    lr = op(hr)
+    assert lr.shape == (1, 1, 16, 16)
+    assert torch.isclose(lr.sum(), hr.sum(), rtol=1e-3)
+
+def test_kinetic_net_conserves_flux_and_nonnegativity() -> None:
+    model = KineticNet(base_ch=16, use_positivity_head=True, enforce_flux_conservation=True)
+    model.eval()
+    fuv, sdr, nuv = torch.rand(2, 1, 64, 64) * 1e-3, torch.randn(2, 1, 64, 64), torch.rand(2, 1, 64, 64)
+    with torch.no_grad():
+        pred = model(fuv, sdr, nuv)
+        mean_d4, std_d4 = model.predict_with_d4_uncertainty(fuv, sdr, nuv)
+    assert float(pred.min()) >= 0.0 and float(std_d4.min()) >= 0.0
+    assert torch.allclose(pred.sum(dim=(1, 2, 3)), fuv.sum(dim=(1, 2, 3)), rtol=1e-4)
+    assert torch.allclose(mean_d4.sum(dim=(1, 2, 3)), fuv.sum(dim=(1, 2, 3)), rtol=1e-4)
+
+def test_poisson_sky_subtraction_preserves_zero_photon_pixels() -> None:
+    rng = np.random.default_rng(0)
+    img = np.zeros((27, 27), dtype=np.float64)
+    img[rng.random((27, 27)) < 0.10] = 0.0033
+    img[11:16, 11:16] += 0.015
+    sub, sky_est, _ = subtract_border_sky(img, border_width=6, sigma=3.0, photon_counting=True)
+    assert sky_est < 0.001 and float(np.sum(sub)) > 0.0
+
+def test_galaxy_splits_are_leak_free() -> None:
+    splits = create_galaxy_splits("data/processed/paired_manifest.csv", (0.75, 0.125, 0.125), 42)
+    tr, va, te = set(splits["train"]), set(splits["val"]), set(splits["test"])
+    assert len(tr & va) == 0 and len(tr & te) == 0 and len(va & te) == 0
+
+def test_uv_optical_radial_diagnostics_flat_color_invariance() -> None:
+    yy, xx = np.ogrid[:100, :100]
+    sdr = np.exp(-((xx - 49.5) ** 2 + (yy - 49.5) ** 2) / (2.0 * 12.0**2)) + 1e-3
+    d = compute_uv_optical_radial_diagnostics(0.01 * sdr, sdr, pixel_scale_arcsec=0.396)
+    valid = np.isfinite(d["r_uv_opt"])
+    assert np.allclose(d["r_uv_opt"][valid], 1.0, atol=1e-4)
+    assert np.allclose(d["delta_frac"], 0.0, atol=1e-4) and abs(d["color_gradient_mag"]) < 1e-3
+\end{lstlisting}
 
 \begin{eobox}[Earth Observation Twin: Spatial Block Splits \& Satellite $D_4$ Augmentation]
 In Earth Observation (\texttt{VISTAR}, \texttt{GEOSAR}), random tile splitting is even more dangerous because adjacent $512\times 512$ tiles share the exact same river, farm, or road! EO pipelines therefore use \textbf{spatial block / watershed / scene-level splits} (analogous to KINETIC's galaxy-level splits) and \textbf{nadir-viewing $D_4$ 8-fold dihedral flips/rotations} (which preserve surface reflectance and GSD without resampling artifacts).

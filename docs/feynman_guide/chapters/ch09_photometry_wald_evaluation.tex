@@ -10,6 +10,26 @@ How do we prove---honestly, quantitatively, and without fooling ourselves---that
   \item \textbf{World B: The Synthetic Wald Protocol} (borrowed directly from remote sensing!), where we know the \emph{exact} sharp $100\times 100$ ground truth!
 \end{enumerate}
 
+\subsection*{Code Under the Hood: Held-Out Test Evaluation Harness (\texttt{src/train.py})}
+Notice how \texttt{evaluate\_test\_suite} loads the held-out \texttt{splits["test"]} (locked out of training and checkpoint selection) and logs both real photometry and $D_4$ relative epistemic uncertainty:
+\begin{lstlisting}[title={\texttt{src/train.py} (lines 216--222 \& 291--298) --- Held-out test evaluation}]
+splits = create_galaxy_splits(
+    manifest_csv=cfg["paths"]["manifest_csv"],
+    split_ratios=tuple(cfg["dataset"]["split_ratios"]),
+    seed=cfg["project"]["seed"],
+)
+test_ds = KineticMultiModalDataset(splits["test"], mode="full_galaxy")
+
+# Per-galaxy KINETIC Tri-Band summary row (+ D4 epistemic uncertainty)
+m_k = dict(real_accum["KINETIC (SDSS+NUV Tri-Band)"][-1])
+m_k["test_galaxy_idx"] = i
+m_k["d4_rel_unc_pct"] = round(
+    float(std_d4.sum() / torch.clamp(pred_tri.sum(), min=1e-8) * 100.0), 3
+)
+m_k["synth_psnr_db"] = wald_accum["KINETIC (SDSS+NUV Tri-Band)"][-1]["wald_psnr_db"]
+m_k["synth_ssim"]    = wald_accum["KINETIC (SDSS+NUV Tri-Band)"][-1]["wald_ssim"]
+\end{lstlisting}
+
 \section{Aperture Photometry, Half-Light Radius ($R_e$) \& Radial Profiles}
 
 \begin{plainbox}[In Plain English: What Is the Half-Light Radius $R_e$?]
@@ -24,6 +44,36 @@ Imagine standing at the center of a galaxy and inflating a circular hoop outward
 \end{itemize}
 \end{plainbox}
 
+\subsection*{Code Under the Hood: Common-Grid Flux Error \& $R_e$ Computation (\texttt{src/photometry.py})}
+\begin{lstlisting}[title={\texttt{src/photometry.py} (lines 12--22 \& 53--85) --- Photometry and R\_e evaluator}]
+def compute_half_light_radius_arcsec(img: np.ndarray, r_map: np.ndarray, max_r: float = 20.0) -> float:
+    aperture = r_map <= max_r
+    total_flux = float(np.sum(np.maximum(img[aperture], 0.0)))
+    if total_flux <= 1e-12:
+        return 0.0
+    for r in np.linspace(0.4, max_r, 80):
+        if float(np.sum(np.maximum(img[r_map <= r], 0.0))) >= 0.5 * total_flux:
+            return float(r)
+    return float(max_r)
+
+# Inside evaluate_galaxy_photometry: compare forward-PSF LR output vs observed LR on 25x25 grid
+obs_total  = float(np.sum(np.maximum(fuv_lr_obs, 0.0)))
+pred_total = float(np.sum(fuv_lr_forward))
+global_flux_err_pct = abs(pred_total - obs_total) / (abs(obs_total) + 1e-8) * 100.0
+
+r_map_lr = compute_radial_masks(lr_h, lr_w, lr_scale)
+lr_outskirt_mask = (r_map_lr > core_r) & (r_map_lr <= outskirt_r_out)
+obs_outskirt  = float(np.sum(np.maximum(fuv_lr_obs[lr_outskirt_mask], 0.0)))
+pred_outskirt = float(np.sum(np.maximum(fuv_lr_forward[lr_outskirt_mask], 0.0)))
+outskirt_flux_err_pct = abs(pred_outskirt - obs_outskirt) / (abs(obs_outskirt) + 1e-8) * 100.0
+
+re_init = compute_half_light_radius_arcsec(fuv_hr_init, r_map, max_r=outskirt_r_out)
+re_pred = compute_half_light_radius_arcsec(fuv_hr_pred, r_map, max_r=outskirt_r_out)
+re_sharpening_pct = (re_init - re_pred) / (re_init + 1e-8) * 100.0
+peak_boost = float(np.max(fuv_hr_pred)) / (float(np.max(np.maximum(fuv_hr_init, 0.0))) + 1e-8)
+\end{lstlisting}
+Why compare \texttt{fuv\_lr\_forward} against \texttt{fuv\_lr\_obs} instead of summing the $100\times 100$ HR grid against the $25\times 25$ LR grid? Because comparing both sums on the exact same $25\times 25$ coarse grid avoids dimensional mismatch and background-clamping bias!
+
 \section{The Synthetic Wald Protocol: Testing Against Known Ground Truth}
 
 Since real GALEX never gives us a $1.3''$ FUV ground truth, how can we measure true pixel-level HR PSNR, SSIM, and $R_e$ accuracy?
@@ -34,6 +84,26 @@ In 1997, French remote-sensing scientist Lucien Wald proposed a brilliant test n
   \item Blur $X_{\text{GT}}$ through our exact $4.2''$ Moffat PSF + $4\times$ sum-pool operator $\mathcal{A}$ to synthesize a realistic blurry $25\times 25$ coarse observation $Y_{\text{syn}} = \mathcal{A}(X_{\text{GT}})$.
   \item Ask every method (Bicubic, Richardson--Lucy, KINETIC No-Guide, KINETIC SDSS-Only, and Tri-Band KINETIC SDSS+NUV) to recover $X_{\text{GT}}$ from $Y_{\text{syn}}$, and grade the output directly against $X_{\text{GT}}$!
 \end{enumerate}
+
+\subsection*{Code Under the Hood: Synthetic Wald Degradation \& Grading (\texttt{src/baselines.py} \& \texttt{src/train.py})}
+\begin{lstlisting}[title={\texttt{src/baselines.py} (lines 66--81) \& \texttt{src/train.py} (lines 174--188) --- Wald Protocol}]
+# src/baselines.py: Degrade sharp HR ground truth through exact 4.2" Moffat PSF + 4x pool
+def wald_degrade_hr_to_init(
+    img_hr_gt: torch.Tensor, forward_op: DifferentiablePSFForwardOperator
+) -> tuple[torch.Tensor, torch.Tensor]:
+    gt_pos = torch.clamp(img_hr_gt, min=0.0)
+    img_lr_obs = forward_op(gt_pos)
+    img_hr_init = bicubic_upsample_flux_conserving(
+        img_lr_obs, scale_factor=forward_op.downsample_factor
+    )
+    return img_lr_obs, img_hr_init
+
+# src/train.py: Grade restored HR output against exact GT on PSNR, SSIM, Flux Err, and R_e Err
+psnr = float(peak_signal_noise_ratio(gt_np, rec_np, data_range=dr))
+ssim = float(structural_similarity(gt_np, rec_np, data_range=dr))
+flux_err = abs(rec_sum - gt_sum) / (gt_sum + 1e-8) * 100.0
+re_err_pct = abs(re_rec - re_gt) / (re_gt + 1e-8) * 100.0
+\end{lstlisting}
 
 \section{The Complete 5-Way 24-Galaxy Held-Out Benchmark Table}
 
@@ -66,6 +136,27 @@ Look at what the 5-way ablation reveals---a textbook example of why honest ablat
   \item \textbf{Why Tri-Band NUV Was the Missing Key (\texttt{SDSS-Only} vs.\ \texttt{SDSS+NUV}):} Look at row~4! Adding SDSS $r$-band \emph{alone} boosted Wald PSNR ($35.75 \rightarrow 36.10\text{ dB}$) but \textbf{hurt} Wald $R_e$ structural error ($6.41\% \rightarrow 8.28\%$), because $r$-band traces old red bulges that do not always match UV morphology. Adding the 4th channel---high-SNR \textbf{GALEX NUV}---immediately gave SPADE a UV-activity filter, \textbf{cutting SDSS-Only Wald $R_e$ error by $1.67\times$ ($8.28\% \rightarrow 4.96\%$)}, improving Global FE ($0.370\% \rightarrow 0.366\%$), improving Outskirt FE ($4.917\% \rightarrow 4.866\%$), and hitting the highest Wald PSNR (\textbf{36.17 dB})!
 \end{itemize}
 
+\subsection*{Code Under the Hood: Automated 5-Way Aggregation (\texttt{src/train.py})}
+\begin{lstlisting}[title={\texttt{src/train.py} (lines 306--329) --- Aggregating real and Wald benchmarks}]
+summary_rows = []
+for name in method_names:
+    r_df = pd.DataFrame(real_accum[name])
+    w_df = pd.DataFrame(wald_accum[name])
+    summary_rows.append({
+        "method": name,
+        "real_global_flux_err_pct": round(float(r_df["global_flux_err_pct"].mean()), 3),
+        "real_outskirt_flux_err_pct": round(float(r_df["outskirt_flux_err_pct"].mean()), 3),
+        "real_re_sharpening_pct": round(float(r_df["re_sharpening_pct"].mean()), 2),
+        "real_peak_boost": round(float(r_df["peak_boost"].mean()), 2),
+        "real_fwd_lr_psnr_db": round(float(r_df["forward_lr_psnr_db"].mean()), 2),
+        "wald_psnr_db": round(float(w_df["wald_psnr_db"].mean()), 2),
+        "wald_ssim": round(float(w_df["wald_ssim"].mean()), 4),
+        "wald_flux_err_pct": round(float(w_df["wald_flux_err_pct"].mean()), 3),
+        "wald_re_err_pct": round(float(w_df["wald_re_err_pct"].mean()), 2),
+    })
+pd.DataFrame(summary_rows).to_csv(reports_dir / "baseline_comparison.csv", index=False)
+\end{lstlisting}
+
 \begin{figure}[H]
   \centering
   \includegraphics[width=0.98\textwidth]{../../outputs/figures/04_baseline_and_wald_comparison.png}
@@ -91,6 +182,23 @@ In Chapter~2, we conserved flux in raw telescope counts per second (CPS). To tur
   \]
 \end{itemize}
 Because magnitudes run \emph{backwards} (smaller $\mu$ means \emph{brighter} light!), every $2.5\text{ mag/arcsec}^2$ drop in $\mu_{\text{FUV}}$ corresponds to a full **$10\times$ jump in star-formation intensity**!
+
+\subsection*{Code Under the Hood: AB Zeropoint \& $\Sigma_{\text{SFR}}$ Calibration (\texttt{src/visualize.py})}
+\begin{lstlisting}[title={\texttt{src/visualize.py} (lines 206--215 \& 254--257) --- Physical AB SB and Kennicutt-Evans SFR}]
+zp_fuv, zp_sdr, px_area = 18.82, 22.50, px_scale ** 2
+
+def _flux_to_mu(flux_per_px: np.ndarray, zp: float) -> np.ndarray:
+    sb = flux_per_px / px_area
+    out = np.full_like(sb, np.nan, dtype=np.float64)
+    valid = sb > 1e-10
+    out[valid] = zp - 2.5 * np.log10(sb[valid])
+    return out
+
+# Twin right-hand axis: log10(Sigma_SFR [M_sun / yr / kpc^2]) = 7.2095 - 0.4 * mu_FUV
+ax_r = ax.twinx()
+ax_r.set_ylim(7.2095 - 0.4 * 30.5, 7.2095 - 0.4 * 19.0)
+\end{lstlisting}
+Notice how \texttt{sb = flux\_per\_px / px\_area} converts counts per HR pixel ($0.396'' \times 0.396''$) into counts per square arcsecond, and \texttt{ax.twinx()} maps the exact same radial curve onto physical star-formation density via the Kennicutt \& Evans (2012) relation!
 
 \begin{figure}[H]
   \centering
@@ -119,6 +227,16 @@ During our 193-galaxy SNR audit, $191/193$ galaxies ($99.0\%$) showed strong FUV
 
 Should we have deleted them to make our plots prettier? \textbf{Absolutely not!} In real astrophysics surveys, quenched red-and-dead ellipticals appear alongside starburst mergers all the time. Keeping \texttt{gal\_189} and \texttt{gal\_111} as \textbf{anti-hallucination stress cases} proved that KINETIC's bounded SPADE modulation, anti-optical-leakage penalty, and Stage~3 flux conservation layer \emph{refuse} to hallucinate fake ultraviolet starbursts from bright optical bulges!
 \end{astrobox}
+
+\subsection*{Code Under the Hood: Central-Aperture FUV SNR Audit}
+How did we automatically flag \texttt{gal\_189} ($\text{peak\_SNR} = 2.07$) and \texttt{gal\_111} ($\text{peak\_SNR} = 2.12$) across all $193$ galaxies? By measuring the central $6''$ LR peak over the outer $> 14''$ background noise standard deviation:
+\begin{lstlisting}[title={Central-aperture FUV SNR audit across the 193-galaxy catalog}]
+lr_r = compute_radial_masks(25, 25, 0.396 * 4)
+core_peak = float(np.max(lr[lr_r <= 6.0]))
+bg_std = max(float(np.std(lr[lr_r > 14.0])), 1e-8)
+snr_peak = core_peak / bg_std  # 191/193 >= 4.8; only gal_189 (2.07) & gal_111 (2.12) < 3.0
+\end{lstlisting}
+Keeping those two low-SNR cases inside the catalog ensures our evaluation honestly reflects real survey distributions.
 
 \begin{toybox}[Work It Out By Hand: Computing PSNR and Global Flux Error]
 Suppose a $2\times 2$ real LR observation is $Y_{\text{obs}} = \begin{pmatrix} 0.40 & 0.10 \\ 0.10 & 0.00 \end{pmatrix}$ ($\sum Y_{\text{obs}} = 0.60$, peak $M = 0.40$), and our forward-reprojected prediction is $\hat{Y} = \begin{pmatrix} 0.39 & 0.11 \\ 0.10 & 0.00 \end{pmatrix}$ ($\sum \hat{Y} = 0.60$).
