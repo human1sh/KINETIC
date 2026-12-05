@@ -1,6 +1,13 @@
 # KINETIC
 ### Physics-Unrolled Tri-Band Super-Resolution & Radiometric PSF Deconvolution
 
+[![KINETIC CI](https://github.com/human1sh/KINETIC/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/human1sh/KINETIC/actions/workflows/ci.yml)
+[![Python 3.10+](https://img.shields.io/badge/python-3.10%2B-blue.svg)](https://www.python.org/downloads/)
+[![PyTorch](https://img.shields.io/badge/PyTorch-EE4C2C?logo=pytorch&logoColor=white)](https://pytorch.org/)
+[![Ruff](https://img.shields.io/endpoint?url=https://raw.githubusercontent.com/astral-sh/ruff/main/assets/badge/v2.json)](https://github.com/astral-sh/ruff)
+[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
+[![DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.XXXXXXX.svg)](https://doi.org/10.5281/zenodo.XXXXXXX)
+
 > **Kernel-Informed Cross-Band Image Enhancement & Radiometric Transfer**  
 > *"In astronomical imaging — and Earth Observation — a model that sharpens an image but alters the flux has broken the measurement."*  
 > Author: [@human1sh](https://github.com/human1sh) · IISER Pune BS-MS · DST-SERB Project Associate – I (IIA Bengaluru)
