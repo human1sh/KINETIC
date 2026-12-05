@@ -1,4 +1,8 @@
-.PHONY: test inspect preprocess verify train eval export visualize all docs clean
+.PHONY: test inspect preprocess verify train eval export visualize all docs demo clean
+
+demo:
+	@echo "Running KINETIC zero-download end-to-end verification (physics, D4 UQ, splits)..."
+	python -m pytest -v tests/test_psf_physics.py
 
 test:
 	pytest -q
