@@ -3,23 +3,25 @@
 import json
 from pathlib import Path
 from typing import Dict, List
+
+import matplotlib
 import numpy as np
 import pandas as pd
-import matplotlib
+
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 import torch
 from astropy.stats import sigma_clipped_stats
 
-from src.dataset import create_galaxy_splits, KineticMultiModalDataset
-from src.psf_physics import DifferentiablePSFForwardOperator
+from src.baselines import richardson_lucy_deconvolve
+from src.dataset import KineticMultiModalDataset, create_galaxy_splits
 from src.model import KineticNet
 from src.photometry import (
     compute_radial_masks,
-    evaluate_galaxy_photometry,
     compute_uv_optical_radial_diagnostics,
+    evaluate_galaxy_photometry,
 )
-from src.baselines import richardson_lucy_deconvolve
+from src.psf_physics import DifferentiablePSFForwardOperator
 from src.wcs_aligner import load_2d_fits
 
 

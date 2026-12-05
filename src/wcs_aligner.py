@@ -1,11 +1,12 @@
 from pathlib import Path
 from typing import Tuple
+
 import numpy as np
 import pandas as pd
 from astropy.io import fits
 from astropy.stats import sigma_clipped_stats
 from astropy.wcs import WCS
-from reproject import reproject_interp, reproject_exact
+from reproject import reproject_exact, reproject_interp
 
 
 def subtract_border_sky(

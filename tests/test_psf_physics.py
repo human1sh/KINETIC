@@ -1,18 +1,19 @@
 """Physics, radiometric flux-conservation, Poisson sky, and leak-free split tests for KINETIC."""
 
 from pathlib import Path
+
 import numpy as np
 import torch
 
+from src.dataset import create_galaxy_splits
+from src.model import KineticNet
+from src.photometry import compute_uv_optical_radial_diagnostics
 from src.psf_physics import (
     DifferentiablePSFForwardOperator,
     build_gaussian_psf_kernel,
     build_moffat_psf_kernel,
 )
-from src.model import KineticNet
 from src.wcs_aligner import subtract_border_sky
-from src.dataset import create_galaxy_splits
-from src.photometry import compute_uv_optical_radial_diagnostics
 
 
 def test_psf_kernels_are_normalized() -> None:

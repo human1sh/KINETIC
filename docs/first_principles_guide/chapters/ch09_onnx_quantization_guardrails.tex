@@ -83,3 +83,58 @@ Table~\ref{tab:onnx_bench} highlights two crucial systems-engineering insights:
   \caption{3-input Tri-Band CPU latency, model footprint, and radiometric drift guardrail comparison across PyTorch FP32, ONNX Runtime FP32, and ONNX Runtime INT8 on $100\times 100$ galaxy cutouts.}
   \label{fig:onnx_bench}
 \end{figure}
+
+\subsection*{Theory $
+ightarrow$ Code Bridge}
+
+oindent	extbf{Source:} 	exttt{src/export\_onnx.py} (lines 220--262). 3-input Tri-Band ONNX Runtime FP32/INT8 benchmark auditing flux and PSNR drift across all 24 test galaxies.
+\begin{lstlisting}[language=Python]
+
+    # 3. ONNX Runtime INT8 + Explicit Radiometric Guardrail
+    if int8_error is None and onnx_int8_path.exists():
+        try:
+            sess_int8 = ort.InferenceSession(str(onnx_int8_path), providers=["CPUExecutionProvider"])
+
+            def ort_int8_predict(fuv_np: np.ndarray, sdr_np: np.ndarray, nuv_np: np.ndarray) -> np.ndarray:
+                return sess_int8.run(
+                    None, {"fuv_hr_init": fuv_np, "sdr_hr_norm": sdr_np, "nuv_hr_norm": nuv_np}
+                )[0]
+
+            int8_bench = _benchmark_callable(
+                lambda: ort_int8_predict(dummy_fuv.numpy(), dummy_sdr.numpy(), dummy_nuv.numpy())
+            )
+            int8_eval = _eval_runtime_on_test_set(ort_int8_predict, test_ds, forward_op, cfg)
+            int8_max_diff = float(
+                max(np.max(np.abs(a - b)) for a, b in zip(pt_eval["preds"], int8_eval["preds"]))
+            )
+            int8_size_mb = round(_file_size_mb(onnx_int8_path), 2)
+            flux_drift = abs(
+                int8_eval["mean_global_flux_err_pct"] - pt_eval["mean_global_flux_err_pct"]
+            )
+            outskirt_drift = abs(
+                int8_eval["mean_outskirt_flux_err_pct"] - pt_eval["mean_outskirt_flux_err_pct"]
+            )
+            psnr_drift = int8_eval["mean_forward_lr_psnr_db"] - pt_eval["mean_forward_lr_psnr_db"]
+
+            passed = (
+                flux_drift <= max_flux_drift_pct
+                and outskirt_drift <= max_flux_drift_pct
+                and abs(psnr_drift) <= max_psnr_drift_db
+            )
+            status = "ACCEPTED" if passed else "REJECTED (auto-discarded by radiometric guardrail)"
+            if not passed:
+                onnx_int8_path.unlink(missing_ok=True)
+
+            report["onnx_int8"] = {
+                "path": str(onnx_int8_path) if passed else None,
+                "size_mb": int8_size_mb,
+                **int8_bench,
+                "max_abs_diff": float(f"{int8_max_diff:.3e}"),
+                "mean_global_flux_err_pct": int8_eval["mean_global_flux_err_pct"],
+                "mean_outskirt_flux_err_pct": int8_eval["mean_outskirt_flux_err_pct"],
+\end{lstlisting}
+\begin{itemize}
+  \item \textbf{Module Role:} \texttt{src/export\_onnx.py} exports the 3-input Tri-Band \texttt{KineticNet} to ONNX Runtime FP32/INT8 and audits both latency and photometric flux drift on all 24 test galaxies.
+  \item \textbf{Equation $\leftrightarrow$ Code:} Compares ONNX Runtime outputs against PyTorch across every held-out galaxy, measuring max abs diff ($1.21\times 10^{-7}$ FP32) and INT8 flux/PSNR drift ($0.0001\%$ FE, $+0.02\,\text{dB}$).
+  \item \textbf{Numerical Guardrail:} Because INT8 meets the strict photometric drift gate while cutting model size $3.27\times$ ($1.53\,\text{MB}$, $141.8\,\text{ms}$), INT8 is automatically accepted for deployment.
+\end{itemize}

@@ -140,3 +140,60 @@ In remote sensing pan-sharpening, \textbf{Wald's Protocol} (Wald et al., 1997) d
 \begin{astrobox}[EO Parallel: Sensor MTF and Wald's Protocol in Pan-Sharpening]
 Every Earth Observation mission characterizes its optical chain via the Nyquist MTF value (typically $0.10$--$0.25$ for Sentinel-2, Cartosat-3, and WorldView-3). Wald's protocol is the gold-standard benchmark in IEEE GRSS pan-sharpening competitions (e.g., fusing $2\text{ m}$ WorldView-3 MS with $0.5\text{ m}$ PAN, or $30\text{ m}$ PRISMA HSI with $5\text{ m}$ PAN). Adopting both the Consistency and Synthesis legs of Wald's protocol in KINETIC places astronomical UV--optical fusion on the exact same quantitative footing as operational EO benchmarks.
 \end{astrobox}
+
+\subsection*{Theory $
+ightarrow$ Code Bridge}
+
+oindent	extbf{Source:} 	exttt{src/psf\_physics.py} (lines 23--68). Unit-sum 2D Moffat PSF kernel and DifferentiablePSFForwardOperator (convolution + flux-conserving sum pooling).
+\begin{lstlisting}[language=Python]
+def build_moffat_psf_kernel(
+    fwhm_arcsec: float,
+    beta: float = 2.5,
+    pixel_scale_arcsec: float = 0.396,
+    kernel_size: int = 31,
+) -> torch.Tensor:
+    """Create a unit-sum 2D Moffat PSF kernel (captures extended optical/UV PSF wings)."""
+    if kernel_size % 2 == 0:
+        kernel_size += 1
+    fwhm_px = fwhm_arcsec / pixel_scale_arcsec
+    alpha = fwhm_px / (2.0 * math.sqrt(2.0 ** (1.0 / beta) - 1.0))
+    ax = torch.arange(kernel_size, dtype=torch.float32) - (kernel_size // 2)
+    yy, xx = torch.meshgrid(ax, ax, indexing="ij")
+    r2 = xx**2 + yy**2
+    kernel = (1.0 + r2 / (alpha**2)) ** (-beta)
+    kernel = kernel / kernel.sum()
+    return kernel.view(1, 1, kernel_size, kernel_size)
+
+
+class DifferentiablePSFForwardOperator(nn.Module):
+    """
+    Sensor-agnostic forward imaging operator:
+      1. Convolves high-res prediction (0.396"/px) with the coarse sensor PSF H_sensor.
+      2. Downsamples by factor `scale` (default 4 -> 1.584"/px) using flux-conserving sum pooling.
+    """
+
+    def __init__(
+        self,
+        psf_fwhm_arcsec: float = 4.2,
+        pixel_scale_arcsec: float = 0.396,
+        kernel_size: int = 31,
+        downsample_factor: int = 4,
+        profile: str = "moffat",
+        moffat_beta: float = 2.5,
+    ):
+        super().__init__()
+        self.downsample_factor = downsample_factor
+        self.pad = kernel_size // 2
+
+        if profile == "moffat":
+            kernel = build_moffat_psf_kernel(psf_fwhm_arcsec, moffat_beta, pixel_scale_arcsec, kernel_size)
+        else:
+            kernel = build_gaussian_psf_kernel(psf_fwhm_arcsec, pixel_scale_arcsec, kernel_size)
+
+        self.register_buffer("psf_kernel", kernel)
+\end{lstlisting}
+\begin{itemize}
+  \item \textbf{Module Role:} \texttt{src/psf\_physics.py} implements the differentiable forward imaging operator $y = D_4(H_{\text{Moffat}} * x)$ used inside both training loss and Wald-protocol validation.
+  \item \textbf{Equation $\leftrightarrow$ Code:} \texttt{build\_moffat\_psf\_kernel} evaluates $K(r)\propto (1 + r^2/\alpha^2)^{-\beta}$ normalized to $\sum K=1$, followed by \texttt{F.conv2d} and flux-conserving $4\times 4$ sum pooling.
+  \item \textbf{Numerical Guardrail:} Enforcing odd kernel size ($31\times 31$, $>2.9\times$ FUV FWHM) prevents half-pixel astrometric shifts, and unit-sum normalization guarantees zero artificial flux gain.
+\end{itemize}

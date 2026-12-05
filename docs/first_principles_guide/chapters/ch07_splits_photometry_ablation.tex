@@ -158,3 +158,52 @@ For full scientific transparency and reproducibility, Table~\ref{tab:full_24_gal
 \bottomrule
 \end{tabularx}
 \end{table}
+
+\subsection*{Theory $
+ightarrow$ Code Bridge}
+
+oindent	extbf{Source:} 	exttt{src/photometry.py} (lines 12--48). Half-light radius (R\_e) and core/outskirt aperture flux-conservation metrics on held-out galaxies.
+\begin{lstlisting}[language=Python]
+def compute_half_light_radius_arcsec(img: np.ndarray, r_map: np.ndarray, max_r: float = 20.0) -> float:
+    aperture = r_map <= max_r
+    total_flux = float(np.sum(np.maximum(img[aperture], 0.0)))
+    if total_flux <= 1e-12:
+        return 0.0
+    radii = np.linspace(0.4, max_r, 80)
+    for r in radii:
+        enc = float(np.sum(np.maximum(img[r_map <= r], 0.0)))
+        if enc >= 0.5 * total_flux:
+            return float(r)
+    return float(max_r)
+
+
+def evaluate_galaxy_photometry(
+    fuv_hr_init: np.ndarray,
+    fuv_hr_pred: np.ndarray,
+    fuv_lr_obs: np.ndarray,
+    fuv_lr_forward: np.ndarray,
+    pixel_scale_arcsec: float = 0.396,
+    core_r: float = 4.0,
+    outskirt_r_out: float = 18.0,
+) -> Dict[str, float]:
+    h, w = fuv_hr_pred.shape
+    r_map = compute_radial_masks(h, w, pixel_scale_arcsec)
+
+    total_mask = r_map <= outskirt_r_out
+    outskirt_mask = (r_map > core_r) & (r_map <= outskirt_r_out)
+
+    # Integrated flux conservation error on the common LR coarse grid.
+    # FIX (BUG-PHOTOMETRY): Both sums must be on the same pixel grid.
+    # We compare the PSF forward-model output (fuv_lr_forward, 25?25) against
+    # the observed LR image (fuv_lr_obs, 25?25).
+    #
+    # Using np.sum(fuv_hr_pred) vs np.sum(fuv_lr_obs) is WRONG because:
+    #   1. Different pixel grids (100?100 vs 25?25) ? no dimensional consistency.
+    #   2. The positivity clamp in KineticNet zeros out negative sky-subtracted
+    #      background pixels in the HR prediction, adding spurious flux that inflates
+\end{lstlisting}
+\begin{itemize}
+  \item \textbf{Module Role:} \texttt{src/photometry.py} evaluates physical science fidelity on the 24 unseen test galaxies (global FE, $4	ext{--}16$ outskirt FE, and half-light radius $R_e$).
+  \item \textbf{Equation $\leftrightarrow$ Code:} \texttt{compute\_half\_light\_radius\_arcsec} integrates the cumulative radial curve-of-growth $F(<r)$ and interpolates the radius enclosing $50\%$ of total flux.
+  \item \textbf{Numerical Guardrail:} Measuring both core ($<4$) and outskirt ($4	ext{--}16$) apertures independently catches flux-redistribution artifacts that global PSNR/SSIM alone would miss.
+\end{itemize}

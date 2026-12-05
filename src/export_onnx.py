@@ -3,16 +3,17 @@
 import json
 import time
 from pathlib import Path
-from typing import Dict, Any
-import numpy as np
-import torch
-import onnxruntime as ort
-from onnxruntime.quantization import quantize_dynamic, QuantType
+from typing import Any, Dict
 
-from src.dataset import create_galaxy_splits, KineticMultiModalDataset
+import numpy as np
+import onnxruntime as ort
+import torch
+from onnxruntime.quantization import QuantType, quantize_dynamic
+
+from src.dataset import KineticMultiModalDataset, create_galaxy_splits
 from src.model import KineticNet
-from src.psf_physics import DifferentiablePSFForwardOperator
 from src.photometry import evaluate_galaxy_photometry
+from src.psf_physics import DifferentiablePSFForwardOperator
 
 
 def _file_size_mb(path: Path) -> float:

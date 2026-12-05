@@ -96,3 +96,40 @@ From a Bayesian MAP perspective, classical RL solves $\arg\min_{x \ge 0} D_{\tex
 \begin{astrobox}[EO Parallel: Unrolled Proximal Networks in Pan-Sharpening \& Hyperspectral Fusion]
 In Earth Observation, pure black-box CNNs trained on $100$--$500$ satellite tiles routinely fail to generalize across sensors or solar zenith angles. Physics-unrolled architectures---such as ADMM-Net, Proximal-Gradient Unrolled Pan-Sharpening, and ISTA-Net for hyperspectral super-resolution---embed the known sensor MTF/PSF operator directly inside the forward pass, achieving dramatically higher sample efficiency and strict radiometric generalization. KINETIC's $12$-step RL + Luptitude SPADE U-Net is the Poisson-regime realization of this exact paradigm.
 \end{astrobox}
+
+\subsection*{Theory $
+ightarrow$ Code Bridge}
+
+oindent	extbf{Source:} 	exttt{src/baselines.py} (lines 39--64). Classical 15-iteration Richardson--Lucy multiplicative Poisson deconvolution baseline.
+\begin{lstlisting}[language=Python]
+def richardson_lucy_deconvolve(
+    img_hr_init: torch.Tensor,
+    forward_op: DifferentiablePSFForwardOperator,
+    n_iter: int = 15,
+    eps: float = 1e-8,
+) -> torch.Tensor:
+    """Standard Richardson?Lucy (1972/1974) iterative Poisson PSF deconvolution on the HR grid.
+
+    Uses the exact same Moffat PSF kernel H (and its spatial adjoint H^T) as KINETIC's
+    DifferentiablePSFForwardOperator, guaranteeing an apples-to-apples physics comparison.
+    """
+    obs = torch.clamp(img_hr_init, min=0.0)
+    est = torch.clamp(obs.clone(), min=eps)
+    k = forward_op.psf_kernel.to(obs.device, dtype=obs.dtype)
+    k_flip = torch.flip(k, dims=[2, 3])
+    pad = forward_op.pad
+
+    for _ in range(n_iter):
+        blurred = forward_op.convolve_hr(est).clamp(min=eps)
+        ratio = obs / blurred
+        padded_ratio = F.pad(ratio, (pad, pad, pad, pad), mode="reflect")
+        correction = F.conv2d(padded_ratio, k_flip)
+        est = est * correction
+
+    return torch.clamp(est, min=0.0)
+\end{lstlisting}
+\begin{itemize}
+  \item \textbf{Module Role:} \texttt{richardson\_lucy\_deconvolve} in \texttt{src/baselines.py} provides the gold-standard classical astronomical Poisson deconvolution benchmark (15 iterations).
+  \item \textbf{Equation $\leftrightarrow$ Code:} Iterates the multiplicative update $x^{(k+1)} = x^{(k)} \cdot \left[ H^T * \frac{y}{H * x^{(k)} + \epsilon} \right]$, directly maximizing the Poisson log-likelihood.
+  \item \textbf{Numerical Guardrail:} Truncating at 15 iterations regularizes high-frequency noise amplification, giving a strong classical baseline ($6.33\%$ outskirt FE) that KINETIC must beat.
+\end{itemize}

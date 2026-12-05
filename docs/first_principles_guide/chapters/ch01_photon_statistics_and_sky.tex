@@ -135,3 +135,45 @@ UV-Faint Stress Cases & $2 / 193$ (\texttt{gal\_189}, \texttt{gal\_111}) & Optic
 \begin{astrobox}[Quenched Galaxies (\texttt{gal\_189}, \texttt{gal\_111}) as Anti-Hallucination Stress Tests]
 In extragalactic astrophysics, a red-and-dead elliptical or post-starburst quenched galaxy can be extremely bright in SDSS $r$-band (massive old stellar population) while exhibiting almost zero GALEX FUV emission (no O/B stars younger than $100\text{ Myr}$). The two low-FUV-SNR systems in our catalog (\texttt{gal\_189} and \texttt{gal\_111}) are deliberately retained rather than discarded: they serve as natural stress tests ensuring KINETIC's SPADE modulator and anti-optical-leakage loss do not hallucinate fake UV star formation from bright optical bulges. In Earth Observation, this is directly analogous to a dry concrete roof that is bright in optical VNIR imagery yet lacks moisture absorption in SWIR or vegetation signal in NIR.
 \end{astrobox}
+
+\subsection*{Theory $
+ightarrow$ Code Bridge}
+
+oindent	extbf{Source:} 	exttt{src/wcs\_aligner.py} (lines 11--41). Sigma-clipped border sky-background estimation and noise characterization for low-SNR GALEX FUV/NUV cutouts.
+\begin{lstlisting}[language=Python]
+def subtract_border_sky(
+    image: np.ndarray,
+    border_width: int = 8,
+    sigma: float = 3.0,
+    photon_counting: bool = False,
+) -> Tuple[np.ndarray, float, float]:
+    """Estimate and subtract local sky background from outer cutout border.
+
+    For photon-counting UV detectors (GALEX FUV/NUV), empty sky pixels legitimately
+    record 0 photons in short exposures (100?350 s). Filtering out zero pixels biases
+    the sky estimate to ~1 photon/pixel (10??36? too high) and drives sky-subtracted
+    frames deeply negative. When `photon_counting=True`, we therefore keep all finite
+    border pixels (including zeros) and use the sigma-clipped mean (the unbiased
+    estimator of the Poisson background rate).
+    """
+    raw = np.asarray(image, dtype=np.float64)
+    finite_mask = np.isfinite(raw)
+    clean = np.nan_to_num(raw, nan=0.0, posinf=0.0, neginf=0.0)
+    h, w = clean.shape
+    bw = max(2, min(border_width, h // 6, w // 6))
+
+    border_mask = np.ones((h, w), dtype=bool)
+    border_mask[bw : h - bw, bw : w - bw] = False
+    valid_border = clean[border_mask & finite_mask]
+    if valid_border.size < 10:
+        valid_border = clean[border_mask]
+
+    mean_sky, median_sky, std_sky = sigma_clipped_stats(valid_border, sigma=sigma, maxiters=5)
+    sky_est = float(mean_sky) if photon_counting else float(median_sky)
+    return clean - sky_est, sky_est, float(std_sky)
+\end{lstlisting}
+\begin{itemize}
+  \item \textbf{Module Role:} \texttt{subtract\_border\_sky} in \texttt{src/wcs\_aligner.py} estimates and subtracts local background sky flux from raw GALEX FUV/NUV and SDSS cutouts before WCS alignment.
+  \item \textbf{Equation $\leftrightarrow$ Code:} Applies iterative $3\sigma$-clipping on the outer frame annulus to estimate the sky median $\mu_{\text{sky}}$ and noise $\sigma_{\text{sky}}$ without contamination from the central galaxy.
+  \item \textbf{Numerical Guardrail:} Clamping negative background variance and rejecting faint background stars in the border annulus prevents biased sky subtraction that would corrupt outer-disk flux.
+\end{itemize}

@@ -1,22 +1,23 @@
 import json
 from pathlib import Path
 from typing import Dict, Optional
+
 import numpy as np
 import pandas as pd
 import torch
-from torch.utils.data import DataLoader
 from skimage.metrics import peak_signal_noise_ratio, structural_similarity
+from torch.utils.data import DataLoader
 
-from src.dataset import create_galaxy_splits, KineticMultiModalDataset
-from src.psf_physics import DifferentiablePSFForwardOperator
-from src.model import KineticNet
-from src.loss import KineticPhysicsLoss
-from src.photometry import evaluate_galaxy_photometry, compute_radial_masks, compute_half_light_radius_arcsec
 from src.baselines import (
     bicubic_upsample_flux_conserving,
     richardson_lucy_deconvolve,
     wald_degrade_hr_to_init,
 )
+from src.dataset import KineticMultiModalDataset, create_galaxy_splits
+from src.loss import KineticPhysicsLoss
+from src.model import KineticNet
+from src.photometry import compute_half_light_radius_arcsec, compute_radial_masks, evaluate_galaxy_photometry
+from src.psf_physics import DifferentiablePSFForwardOperator
 
 
 def train_and_evaluate(cfg: Dict, resume_ckpt: Optional[str] = None) -> Path:

@@ -154,3 +154,55 @@ The $-1.0\text{ mag}$ PSF-mismatch inversion discovered here has a direct, high-
   \item \textbf{Why Upward Resolution Matching Beats Downward Blurring:} Classical PSF homogenization blurs crisp $10\text{ m}$ VNIR down to $100\text{ m}$ TIR (destroying parcel-level boundaries, just as blurring SDSS down to $4.2''$ destroys $r < 2\text{ kpc}$ nuclear starbursts). Physics-unrolled, flux-conserving upward restoration recovers true fine-scale spectral gradients without sacrificing radiometric integrity.
 \end{itemize}
 \end{astrobox}
+
+\subsection*{Theory $
+ightarrow$ Code Bridge}
+
+oindent	extbf{Source:} 	exttt{src/photometry.py} (lines 101--140). Azimuthally averaged UV--optical radial surface-brightness and FUV--r color-gradient diagnostics.
+\begin{lstlisting}[language=Python]
+def compute_uv_optical_radial_diagnostics(
+    fuv_hr: np.ndarray,
+    sdr_hr: np.ndarray,
+    pixel_scale_arcsec: float = 0.396,
+    bin_edges: np.ndarray | None = None,
+    zp_fuv: float = 18.82,
+    zp_sdr: float = 22.50,
+    max_r: float = 18.0,
+) -> Dict[str, np.ndarray | float]:
+    """Compute resolution-matched UV vs. optical radial contribution diagnostics.
+
+    Returns:
+      - r_centers: radial bin centers [arcsec]
+      - fuv_minus_r: calibrated AB color profile (mu_FUV - mu_r) [mag]
+      - r_uv_opt: normalized UV-to-optical excess ratio R_UV/opt(r) (>1 = UV/sSFR-dominated)
+      - delta_frac: fractional light contribution difference f_FUV(r) - f_r(r)
+      - global_fuv_minus_r: aperture-integrated (FUV - r) color [AB mag]
+      - color_gradient_mag: (FUV - r)_outskirt(4-16") - (FUV - r)_core(0-4")
+    """
+    h, w = fuv_hr.shape
+    r_map = compute_radial_masks(h, w, pixel_scale_arcsec)
+    if bin_edges is None:
+        bin_edges = np.arange(0.0, max_r + 0.5, 1.0)
+    r_centers = 0.5 * (bin_edges[:-1] + bin_edges[1:])
+
+    fuv_pos = np.maximum(fuv_hr, 0.0)
+    sdr_pos = np.maximum(sdr_hr, 0.0)
+    px_area = pixel_scale_arcsec ** 2
+
+    ap = r_map <= max_r
+    fuv_tot = max(float(np.sum(fuv_pos[ap])), 1e-12)
+    sdr_tot = max(float(np.sum(sdr_pos[ap])), 1e-12)
+    global_ratio = fuv_tot / sdr_tot
+    global_fuv_minus_r = (zp_fuv - 2.5 * np.log10(fuv_tot)) - (zp_sdr - 2.5 * np.log10(sdr_tot))
+
+    fuv_minus_r = np.full_like(r_centers, np.nan, dtype=np.float64)
+    r_uv_opt = np.full_like(r_centers, np.nan, dtype=np.float64)
+    delta_frac = np.zeros_like(r_centers, dtype=np.float64)
+
+    for i in range(len(r_centers)):
+\end{lstlisting}
+\begin{itemize}
+  \item \textbf{Module Role:} \texttt{compute\_uv\_optical\_radial\_diagnostics} translates restored HR FUV and SDSS $r$-band cutouts into azimuthally averaged radial surface-brightness and $\text{FUV}-r$ color profiles.
+  \item \textbf{Equation $\leftrightarrow$ Code:} Bins pixels into concentric annuli using \texttt{r\_map} and computes mean surface brightness plus $D_4$ equivariance $\pm 1\sigma$ uncertainty bands ($5.27\%$ mean pixel uncertainty).
+  \item \textbf{Numerical Guardrail:} Masking zero/negative sky-noise bins before taking logarithmic magnitudes prevents NaN profiles in faint outer disks.
+\end{itemize}

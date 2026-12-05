@@ -1,12 +1,14 @@
-import yaml
 import argparse
 from pathlib import Path
-from src.wcs_aligner import align_and_preprocess_all
-from src.visualize import generate_diagnostic_figures
+
+import yaml
+
+from src.dataset import KineticMultiModalDataset, create_galaxy_splits
 from src.export_onnx import export_and_benchmark_onnx
 from src.fits_inspector import inspect_and_pair_dataset
-from src.train import train_and_evaluate, evaluate_test_suite
-from src.dataset import create_galaxy_splits, KineticMultiModalDataset
+from src.train import evaluate_test_suite, train_and_evaluate
+from src.visualize import generate_diagnostic_figures
+from src.wcs_aligner import align_and_preprocess_all
 
 BASE_DIR = Path(__file__).resolve().parent
 FUV_DIR = str(BASE_DIR / "data" / "FUV")

@@ -170,3 +170,59 @@ $\lambda_{\text{leak}}$ (anti-optical leakage) & $0.002$ & Optical bulge edges l
 \bottomrule
 \end{tabularx}
 \end{table}
+
+\subsection*{Theory $
+ightarrow$ Code Bridge}
+
+oindent	extbf{Source:} 	exttt{src/loss.py} (lines 8--52). KineticPhysicsLoss combining forward-PSF fidelity, edge-aware TV, and optical-to-UV gradient-leakage suppression.
+\begin{lstlisting}[language=Python]
+class KineticPhysicsLoss(nn.Module):
+    def __init__(
+        self,
+        forward_op: DifferentiablePSFForwardOperator,
+        lambda_flux: float = 0.25,
+        lambda_poisson: float = 0.25,
+        lambda_tv: float = 0.0005,
+        lambda_grad_leak: float = 0.002,
+        lambda_disk: float = 0.0,
+        outskirt_weight: float = 1.5,
+    ):
+        super().__init__()
+        self.forward_op = forward_op
+        self.lambda_flux = lambda_flux
+        self.lambda_poisson = lambda_poisson
+        self.lambda_tv = lambda_tv
+        self.lambda_grad_leak = lambda_grad_leak
+        self.lambda_disk = lambda_disk
+        self.outskirt_weight = outskirt_weight
+
+    def _edge_aware_tv(self, pred: torch.Tensor, guide_norm: torch.Tensor) -> torch.Tensor:
+        """Total variation weighted inversely by optical guide gradients (permits sharp edges on structures)."""
+        dy_pred = torch.abs(pred[:, :, 1:, :] - pred[:, :, :-1, :])
+        dx_pred = torch.abs(pred[:, :, :, 1:] - pred[:, :, :, :-1])
+
+        dy_guide = torch.abs(guide_norm[:, :, 1:, :] - guide_norm[:, :, :-1, :])
+        dx_guide = torch.abs(guide_norm[:, :, :, 1:] - guide_norm[:, :, :, :-1])
+
+        weight_y = torch.exp(-5.0 * dy_guide)
+        weight_x = torch.exp(-5.0 * dx_guide)
+        return (weight_y * dy_pred).mean() + (weight_x * dx_pred).mean()
+
+    def _gradient_leakage_penalty(
+        self,
+        fuv_hr_pred: torch.Tensor,
+        fuv_hr_init: torch.Tensor,
+        sdr_hr_norm: torch.Tensor,
+        norm_denom: torch.Tensor,
+    ) -> torch.Tensor:
+        """Penalizes spurious high-frequency optical edge injection without suppressing UV disk flux."""
+        residual = (fuv_hr_pred - fuv_hr_init) / norm_denom
+
+        dy_guide = torch.abs(sdr_hr_norm[:, :, 1:, :] - sdr_hr_norm[:, :, :-1, :])
+        dx_guide = torch.abs(sdr_hr_norm[:, :, :, 1:] - sdr_hr_norm[:, :, :, :-1])
+\end{lstlisting}
+\begin{itemize}
+  \item \textbf{Module Role:} \texttt{KineticPhysicsLoss} in \texttt{src/loss.py} enforces forward-PSF data fidelity, flux conservation, edge-aware smoothness, and optical-to-UV leakage suppression.
+  \item \textbf{Equation $\leftrightarrow$ Code:} \texttt{\_edge\_aware\_tv} weights spatial gradients by $\exp(-5|\nabla I_{\text{guide}}|)$ so real galaxy edges stay sharp while flat sky regions stay smooth; \texttt{\_gradient\_leakage\_penalty} blocks unphysical optical-only bulge copying.
+  \item \textbf{Numerical Guardrail:} Balancing outskirt weighting against forward-PSF fidelity keeps global flux error at $0.366\%$ across all 24 held-out galaxies without collapsing outer-disk star formation.
+\end{itemize}

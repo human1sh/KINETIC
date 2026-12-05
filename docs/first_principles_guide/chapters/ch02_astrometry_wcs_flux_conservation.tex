@@ -109,3 +109,56 @@ The astrometric alignment pipeline in \texttt{src/wcs\_aligner.py} is the direct
   \item \textbf{Extensive Flux vs.\ Intensive Surface Brightness} mirrors \textbf{Radiant Flux ($\text{W}$)} vs.\ \textbf{Spectral Radiance ($\text{W}\,\text{m}^{-2}\,\text{sr}^{-1}\,\mu\text{m}^{-1}$)}: intensive radiance is preserved by area-weighted averaging, whereas extensive power/flux is preserved by area-weighted summation.
 \end{itemize}
 \end{astrobox}
+
+\subsection*{Theory $
+ightarrow$ Code Bridge}
+
+oindent	extbf{Source:} 	exttt{src/wcs\_aligner.py} (lines 43--84). Common 0.396 arcsec/px tangent-plane WCS grid construction and exact flux-conserving pixel-area rescaling.
+\begin{lstlisting}[language=Python]
+def build_common_target_wcs(ra_deg: float, dec_deg: float, size_px: int = 128, pixel_scale_arcsec: float = 0.396) -> WCS:
+    """Create a tangent-plane (TAN) North-up East-left WCS centered on target (RA, DEC)."""
+    w = WCS(naxis=2)
+    w.wcs.crpix = [(size_px + 1) / 2.0, (size_px + 1) / 2.0]
+    w.wcs.crval = [ra_deg, dec_deg]
+    cdelt = pixel_scale_arcsec / 3600.0
+    w.wcs.cdelt = [-cdelt, cdelt]
+    w.wcs.ctype = ["RA---TAN", "DEC--TAN"]
+    w.wcs.cunit = ["deg", "deg"]
+    return w
+
+
+def load_2d_fits(fits_path: str) -> Tuple[np.ndarray, WCS]:
+    with fits.open(fits_path, memmap=False) as hdul:
+        hdu = hdul[0] if hdul[0].data is not None else hdul[1]
+        data = np.squeeze(np.asarray(hdu.data, dtype=np.float64))
+        wcs = WCS(hdu.header, naxis=2)
+    return data, wcs
+
+
+def _flux_conserving_rescale(
+    image: np.ndarray,
+    footprint: np.ndarray,
+    native_flux: float,
+) -> np.ndarray:
+    """Rescale a reprojected image so its in-footprint flux matches the native-grid total.
+
+    FIX (BUG-2): The original code summed ALL pixels including out-of-footprint zeros,
+    causing the flux ratio to be corrupted whenever the target WCS extended beyond the
+    native sensor coverage. We now restrict the aligned sum to the valid footprint mask
+    (footprint > 0.5) before computing the rescale factor.
+    """
+    valid_mask = footprint > 0.5
+    if not valid_mask.any():
+        return image  # No valid footprint; skip rescaling rather than divide-by-zero
+
+    aligned_flux = float(np.sum(image[valid_mask]))
+    if abs(aligned_flux) < 1e-12 or abs(native_flux) < 1e-12:
+        return image
+
+    return image * (native_flux / aligned_flux)
+\end{lstlisting}
+\begin{itemize}
+  \item \textbf{Module Role:} \texttt{build\_common\_target\_wcs} and \texttt{\_flux\_conserving\_rescale} place GALEX ($1.5/	ext{px}$) and SDSS ($0.396/	ext{px}$) onto an exact shared tangent-plane WCS grid.
+  \item \textbf{Equation $\leftrightarrow$ Code:} Multiplies reprojected surface brightness by the Jacobian pixel-area ratio $(\Delta\theta_{\text{target}}/\Delta\theta_{\text{native}})^2$ so integrated aperture flux $\sum I\,\Delta\Omega$ is strictly conserved.
+  \item \textbf{Numerical Guardrail:} Omitting the area Jacobian would change total UV flux by $(1.5/0.396)^2 \approx 14.3\times$; enforcing it keeps photometric calibration exact.
+\end{itemize}

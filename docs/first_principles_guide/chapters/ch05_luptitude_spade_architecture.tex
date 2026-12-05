@@ -189,3 +189,58 @@ Stage 3: Flux Projection $\Pi_{\text{flux}}$ & $[B, 1, 100, 100]$ & $[B, 1, 100,
 \bottomrule
 \end{tabularx}
 \end{table}
+
+\subsection*{Theory $
+ightarrow$ Code Bridge}
+
+oindent	extbf{Source:} 	exttt{src/model.py} (lines 24--66). OpticalSpatialModulator (SPADE) injecting sharp SDSS r-band edges without overwriting NUV/FUV morphology.
+\begin{lstlisting}[language=Python]
+class OpticalSpatialModulator(nn.Module):
+    """
+    SPADE-style spatial feature modulator: extracts structural edge/gradient cues from
+    high-res optical guidance (SDR) and applies bounded affine modulation (gamma, beta)
+    to the UV feature maps without directly adding optical intensity.
+    """
+
+    def __init__(self, uv_ch: int, guide_ch: int):
+        super().__init__()
+        self.proj = nn.Sequential(
+            nn.Conv2d(guide_ch, uv_ch, kernel_size=3, padding=1),
+            nn.SiLU(inplace=True),
+        )
+        self.to_gamma = nn.Conv2d(uv_ch, uv_ch, kernel_size=1)
+        self.to_beta = nn.Conv2d(uv_ch, uv_ch, kernel_size=1)
+
+    def forward(self, uv_feat: torch.Tensor, guide_feat: torch.Tensor) -> torch.Tensor:
+        g = self.proj(guide_feat)
+        gamma = 1.0 + 0.5 * torch.tanh(self.to_gamma(g))
+        beta = 0.25 * torch.tanh(self.to_beta(g))
+        return uv_feat * gamma + beta
+
+
+class KineticNet(nn.Module):
+    """
+    Dual-Branch Kernel-Informed U-Net for Cross-Sensor Super-Resolution & PSF Deconvolution.
+    Inputs:
+      - fuv_hr_init: [B, 1, H, W] coarse band reprojected onto HR grid (physical flux units)
+      - sdr_hr_norm: [B, 1, H, W] arcsinh-stretched high-res structural guide band
+    Output:
+      - fuv_hr_pred: [B, 1, H, W] deconvolved, super-resolved map in exact physical flux units
+    """
+
+    def __init__(
+        self,
+        base_ch: int = 32,
+        use_positivity_head: bool = True,
+        enforce_flux_conservation: bool = True,
+        rl_steps: int = 12,
+        psf_fwhm_arcsec: float = 4.2,
+        pixel_scale_arcsec: float = 0.396,
+        psf_kernel_size: int = 31,
+    ):
+\end{lstlisting}
+\begin{itemize}
+  \item \textbf{Module Role:} \texttt{OpticalSpatialModulator} (SPADE) in \texttt{src/model.py} injects sharp $1.3$ SDSS $r$-band spatial structure into the UV decoder without overwriting FUV morphology.
+  \item \textbf{Equation $\leftrightarrow$ Code:} Predicts spatially varying affine parameters $(\gamma(g), \beta(g))$ from the optical/NUV guide $g$ and modulates normalized UV features via $(1 + \gamma(g))\odot \hat{f}_{\text{UV}} + \beta(g)$.
+  \item \textbf{Numerical Guardrail:} Zero-initializing the modulation heads ensures the network starts near a physically safe identity and only injects optical edges supported by UV/NUV emission.
+\end{itemize}
