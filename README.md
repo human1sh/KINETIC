@@ -7,6 +7,20 @@
 
 ---
 
+## Research Summary
+
+| | |
+|---|---|
+| **Question** | Can a physics-unrolled network sharpen coarse GALEX UV images using SDSS optical structure while conserving total flux and giving calibrated uncertainty? |
+| **Approach** | 12-step unrolled Richardson–Lucy with SPADE U-Net guidance from SDSS r and GALEX NUV, Poisson-KL loss, flux-conservation constraint, D4-equivariance uncertainty. |
+| **Baselines & validation** | Bicubic, Richardson–Lucy (15 iter) and ablations (no guide, SDSS-only); 24 unseen galaxies, mass-stratified 145/24/24 split; Wald-protocol synthetic ground truth. |
+| **Headline result** | Global flux error 0.366% (all 24 galaxies < 1.16%); outskirt (4″–16″) flux error 4.87% vs 6.33% for RL; best Wald PSNR (36.17 dB) and half-light-radius error 4.96%. |
+| **Limitations** | Global flux error is not the lowest (bicubic 0.145%, RL 0.275%), the claim is flux conserved within ~1% while improving structure. RL is slightly higher on forward-model SSIM (0.638 vs 0.637) and Wald SSIM (0.949 vs 0.935). Only 24 test galaxies, one survey pair. Inference is ~140–160 ms per 100×100 cutout. |
+| **Open questions** | Validation on independent surveys (e.g. UVIT), more galaxies, and tests of calibration on resolved science quantities. |
+| **Reproduce** | `pip install -r requirements.txt`, then run the end-to-end pipeline as in Quick Start below. |
+
+---
+
 ## Executive Summary
 
 During my DST-SERB research on GALEX UV + SDSS optical galaxies at IIA Bengaluru, studying **radial variations in star formation** hit a hard instrumental ceiling: native **GALEX Far-UV** (`~4.2″` FWHM PSF, `1.5″/px`) spans only `~27×27` pixels across a `40″` galaxy cutout, physically capping concentric photometry to **~9–10 coarse radial apertures** blended by PSF wings — whereas **SDSS r-band** (`~1.3″` FWHM, `0.396″/px`) resolves `100×100` pixels.
