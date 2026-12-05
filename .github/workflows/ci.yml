@@ -26,3 +26,8 @@ jobs:
 
       - name: Run physics, radiometry, and split unit tests
         run: python -m pytest -q
+
+      - name: Ruff lint
+        run: |
+          pip install ruff
+          ruff check .
